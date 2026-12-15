@@ -9,11 +9,29 @@ import React, {
 } from 'react';
 import type { TrackCell, YouTubeCandidate } from '../types';
 import { db } from '../db/banditaDb';
-import { apiFetch, getAudioStreamUrl } from '../auth/authManager';
+import { apiFetch, getAudioStreamUrl, isCapacitorEnvironment } from '../auth/authManager';
+import {
+  cacheTrackAudio,
+  getCachingTrackIds,
+  isAutoCacheEnabled,
+  resolveCachedAudioPlaybackUrl,
+  subscribeCachingState,
+  touchCachedTrackPlayed,
+} from '../cache/audioCache';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
+
+function triggerLightHaptic() {
+  if (!isCapacitorEnvironment()) return;
+  Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+}
+
+export type PlaybackSource = 'cache' | 'server' | null;
 
 export interface PlayerContextType {
   currentTrack: TrackCell | null;
   activeCandidate: YouTubeCandidate | null;
+  playbackSource: PlaybackSource;
+  cachingTrackIds: Set<string>;
   isPlaying: boolean;
   isBuffering: boolean;
   queue: TrackCell[];
@@ -28,6 +46,7 @@ export interface PlayerContextType {
   shuffleAndPlay: (tracks: TrackCell[]) => void;
   playFromQueue: (index: number) => void;
   playCandidateForTrack: (track: TrackCell, candidate: YouTubeCandidate) => void;
+  downloadTrackToCache: (track: TrackCell) => Promise<boolean>;
   togglePlayPause: () => void;
   playNext: () => void;
   playPrevious: () => void;
@@ -175,7 +194,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [audio] = useState(() => new Audio());
   const [currentTrack, setCurrentTrack] = useState<TrackCell | null>(null);
   const [activeCandidate, setActiveCandidate] = useState<YouTubeCandidate | null>(null);
+  const [playbackSource, setPlaybackSource] = useState<PlaybackSource>(null);
+  const [cachingTrackIds, setCachingTrackIds] = useState<Set<string>>(() => getCachingTrackIds());
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+
+  useEffect(() => {
+    return subscribeCachingState(() => {
+      setCachingTrackIds(getCachingTrackIds());
+    });
+  }, []);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [queue, setQueue] = useState<TrackCell[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(0);
@@ -249,7 +276,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       setIsBuffering(false);
       setIsPlaying(false);
-      setAudioError('Failed to stream audio from proxy. Check proxy connection.');
+      setAudioError('Не удалось воспроизвести трек с сервера Tailscale. Проверьте подключение или откройте «Загруженные».');
     };
 
     audio.addEventListener('playing', onPlaying);
@@ -269,13 +296,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [audio, volume]);
 
   const startPlaybackWithCandidate = useCallback(
-    (track: TrackCell, candidate: YouTubeCandidate, requestId: number) => {
+    (
+      track: TrackCell,
+      candidate: YouTubeCandidate,
+      requestId: number,
+      cachedLocalUrl?: string
+    ) => {
       if (requestId !== playRequestIdRef.current) return;
 
       setCurrentTrack(track);
       setActiveCandidate(candidate);
-      setIsBuffering(true);
+      setIsBuffering(!cachedLocalUrl);
       setAudioError(null);
+      setPlaybackSource(cachedLocalUrl ? 'cache' : 'server');
 
       // Debounce play count increment in IndexedDB (only commit if track plays for at least 7 seconds)
       if (playCountTimerRef.current) {
@@ -288,6 +321,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }, 7000);
 
       const streamEndpoint = getAudioStreamUrl(candidate.videoId, track.profileId);
+      const playbackUrl = cachedLocalUrl || streamEndpoint;
 
       try {
         audio.pause();
@@ -295,7 +329,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
 
-      audio.src = streamEndpoint;
+      audio.src = playbackUrl;
       audio.load();
       audio
         .play()
@@ -304,18 +338,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setIsBuffering(false);
             setIsPlaying(true);
 
+            if (cachedLocalUrl) {
+              touchCachedTrackPlayed(track.id).catch(() => {});
+            } else if (isAutoCacheEnabled()) {
+              // Automatically cache played track locally in background for offline playback!
+              cacheTrackAudio(track, candidate, streamEndpoint).catch(() => {});
+            }
+
             // Background prefetch for next track in queue to ensure zero-lag switching
             const curQ = queueRef.current;
             const curIdx = queueIndexRef.current;
             if (curQ.length > 1) {
               const nextTrack = curQ[(curIdx + 1) % curQ.length];
-              if (nextTrack) {
-                if (nextTrack.pinnedVideoId) {
-                  fetch(getAudioStreamUrl(nextTrack.pinnedVideoId, nextTrack.profileId), { method: 'HEAD' }).catch(() => {});
-                } else {
-                  const nextQuery = `${nextTrack.artist} ${nextTrack.title} audio`;
-                  apiFetch(`/api/search?q=${encodeURIComponent(nextQuery)}`).catch(() => {});
-                }
+              if (nextTrack && !nextTrack.pinnedVideoId) {
+                const nextQuery = `${nextTrack.artist} ${nextTrack.title} audio`;
+                apiFetch(`/api/search?q=${encodeURIComponent(nextQuery)}`).catch(() => {});
               }
             }
           }
@@ -330,7 +367,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           console.warn('Playback autoplay waiting or error:', err);
           setIsBuffering(false);
           if (err?.name === 'NotAllowedError') {
-            setAudioError('Нажмите Play для воспроизведения (ограничение автоплея мобильного браузера)');
+            setAudioError('Нажмите Play для воспроизведения (ограничение автоплея)');
           }
         });
     },
@@ -352,7 +389,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsBuffering(true);
       setAudioError(null);
 
-      // Strategy: Pinned version vs Auto Match
+      // 1. Check local device cache FIRST (instant start & full offline support!)
+      try {
+        const cached = await resolveCachedAudioPlaybackUrl(track.id, track.pinnedVideoId);
+        if (requestId !== playRequestIdRef.current) return;
+        if (cached) {
+          const cachedCandidate: YouTubeCandidate = {
+            videoId: cached.entry.videoId,
+            title: track.pinnedTitle || cached.entry.title || track.title,
+            channel: track.pinnedChannel || cached.entry.artist || track.artist,
+            durationText: track.pinnedDuration || cached.entry.durationText || '',
+            thumbnailUrl:
+              cached.entry.thumbnailUrl ||
+              track.pinnedThumbnail ||
+              `https://i.ytimg.com/vi/${cached.entry.videoId}/hqdefault.jpg`,
+            isPinned: Boolean(track.pinnedVideoId),
+          };
+          startPlaybackWithCandidate(track, cachedCandidate, requestId, cached.url);
+          return;
+        }
+      } catch {
+        // Proceed to server streaming
+      }
+
+      // 2. Strategy: Pinned version vs Auto Match over Tailscale server
       if (track.pinnedVideoId) {
         const candidate: YouTubeCandidate = {
           videoId: track.pinnedVideoId,
@@ -366,33 +426,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         };
         startPlaybackWithCandidate(track, candidate, requestId);
       } else {
-        // Query search candidate over local proxy
+        // Query search candidate over Tailscale / API server
         try {
           const query = `${track.artist} ${track.title} audio`;
           const res = await apiFetch(`/api/search?q=${encodeURIComponent(query)}`, {
             signal: controller.signal,
           });
-          if (!res.ok) throw new Error(`Search error: ${res.statusText}`);
+          if (!res.ok) throw new Error(`Ошибка поиска: ${res.statusText}`);
           const data = await res.json();
 
           if (requestId !== playRequestIdRef.current) return;
 
           const first = data.candidates?.[0];
           if (first && first.videoId) {
-            startPlaybackWithCandidate(
-              track,
-              {
-                videoId: first.videoId,
-                title: first.title,
-                channel: first.channel,
-                durationText: first.durationText,
-                thumbnailUrl: first.thumbnailUrl,
-                isPinned: false,
-              },
-              requestId
-            );
+            const candidate: YouTubeCandidate = {
+              videoId: first.videoId,
+              title: first.title,
+              channel: first.channel,
+              durationText: first.durationText,
+              thumbnailUrl: first.thumbnailUrl,
+              isPinned: false,
+            };
+            const cachedByVid = await resolveCachedAudioPlaybackUrl(track.id, candidate.videoId);
+            if (requestId !== playRequestIdRef.current) return;
+            startPlaybackWithCandidate(track, candidate, requestId, cachedByVid?.url);
           } else {
-            throw new Error('No YouTube matches found');
+            throw new Error('Трек не найден на сервере');
           }
         } catch (err: unknown) {
           if (err instanceof Error && err.name === 'AbortError') {
@@ -401,7 +460,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           if (requestId !== playRequestIdRef.current) return;
 
-          const errorMsg = err instanceof Error ? err.message : 'Error resolving candidate';
+          const errorMsg = err instanceof Error ? err.message : 'Ошибка подключения к серверу';
           setAudioError(errorMsg);
           setIsBuffering(false);
         }
@@ -409,6 +468,46 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     },
     [startPlaybackWithCandidate]
   );
+
+  // Explicit one-tap download to local device cache (works even without playing)
+  const downloadTrackToCache = useCallback(async (track: TrackCell): Promise<boolean> => {
+    try {
+      let candidate: YouTubeCandidate | null = null;
+      if (track.pinnedVideoId) {
+        candidate = {
+          videoId: track.pinnedVideoId,
+          title: track.pinnedTitle || track.title,
+          channel: track.pinnedChannel || track.artist,
+          durationText: track.pinnedDuration || '',
+          thumbnailUrl:
+            track.pinnedThumbnail ||
+            `https://i.ytimg.com/vi/${track.pinnedVideoId}/hqdefault.jpg`,
+          isPinned: true,
+        };
+      } else {
+        const query = `${track.artist} ${track.title} audio`;
+        const res = await apiFetch(`/api/search?q=${encodeURIComponent(query)}`);
+        if (!res.ok) return false;
+        const data = await res.json();
+        const first = data.candidates?.[0];
+        if (!first?.videoId) return false;
+        candidate = {
+          videoId: first.videoId,
+          title: first.title,
+          channel: first.channel,
+          durationText: first.durationText || '',
+          thumbnailUrl: first.thumbnailUrl || `https://i.ytimg.com/vi/${first.videoId}/hqdefault.jpg`,
+          isPinned: false,
+        };
+      }
+
+      const streamUrl = getAudioStreamUrl(candidate.videoId, track.profileId);
+      const saved = await cacheTrackAudio(track, candidate, streamUrl);
+      return Boolean(saved);
+    } catch {
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     playTrackInternalRef.current = playTrackInternal;
@@ -589,6 +688,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const togglePlayPause = useCallback(() => {
     if (!currentTrack) return;
+    triggerLightHaptic();
     if (audio.paused) {
       audio.play().catch(console.error);
     } else {
@@ -599,6 +699,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const playNext = useCallback(() => {
     const curQ = queueRef.current;
     if (curQ.length === 0) return;
+    triggerLightHaptic();
     const nextIdx = (queueIndexRef.current + 1) % curQ.length;
     queueIndexRef.current = nextIdx;
     setQueueIndex(nextIdx);
@@ -611,6 +712,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const playPrevious = useCallback(() => {
     const curQ = queueRef.current;
     if (curQ.length === 0) return;
+    triggerLightHaptic();
     const prevIdx = queueIndexRef.current - 1 < 0 ? curQ.length - 1 : queueIndexRef.current - 1;
     queueIndexRef.current = prevIdx;
     setQueueIndex(prevIdx);
@@ -692,6 +794,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentTrack,
       activeCandidate,
+      playbackSource,
+      cachingTrackIds,
       isPlaying,
       isBuffering,
       queue,
@@ -706,6 +810,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shuffleAndPlay,
       playFromQueue,
       playCandidateForTrack,
+      downloadTrackToCache,
       togglePlayPause,
       playNext,
       playPrevious,
@@ -719,6 +824,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [
       currentTrack,
       activeCandidate,
+      playbackSource,
+      cachingTrackIds,
       isPlaying,
       isBuffering,
       queue,
@@ -733,6 +840,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shuffleAndPlay,
       playFromQueue,
       playCandidateForTrack,
+      downloadTrackToCache,
       togglePlayPause,
       playNext,
       playPrevious,

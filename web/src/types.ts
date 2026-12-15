@@ -50,6 +50,31 @@ export interface YouTubeCandidate {
   isPinned?: boolean;
 }
 
+export interface CachedTrackEntry {
+  trackId: string;
+  profileId: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string;
+  thumbnailUrl?: string;
+  durationText?: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageKind: 'filesystem' | 'idb_blob';
+  filePath?: string;
+  cachedAt: number;
+  lastPlayedAt: number;
+}
+
+export interface CachedAudioBlob {
+  trackId: string;
+  videoId: string;
+  blob: Blob;
+  mimeType: string;
+  sizeBytes: number;
+}
+
 export enum PlayStrategy {
   FIRST_MATCH = 'FIRST_MATCH',
   PINNED_ONLY = 'PINNED_ONLY'

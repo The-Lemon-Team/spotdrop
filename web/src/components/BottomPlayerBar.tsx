@@ -1,5 +1,21 @@
 import React, { memo } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Volume2, VolumeX, Pin, ListMusic, ChevronDown, ChevronUp, FolderPlus, Heart } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Volume2,
+  VolumeX,
+  Pin,
+  ListMusic,
+  ChevronDown,
+  ChevronUp,
+  FolderPlus,
+  Heart,
+  HardDrive,
+  RefreshCw,
+} from 'lucide-react';
 import { usePlayer, usePlayerTime } from '../player/playerContext';
 import type { TrackCell } from '../types';
 
@@ -16,6 +32,8 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = memo(function Bot
   const {
     currentTrack,
     activeCandidate,
+    playbackSource,
+    cachingTrackIds,
     isPlaying,
     isBuffering,
     togglePlayPause,
@@ -60,7 +78,10 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = memo(function Bot
   };
 
   return (
-    <div className="fixed bottom-0 inset-x-0 z-50 bg-[#161822] border-t border-[#2B2F42] shadow-2xl backdrop-blur-md">
+    <div
+      className="fixed bottom-0 inset-x-0 z-40 bg-[#161822] border-t border-[#2B2F42] shadow-2xl backdrop-blur-md"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
       {/* Clickable Progress Bar */}
       <div
         onClick={handleSeek}
@@ -110,7 +131,17 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = memo(function Bot
               </h4>
               <div className="flex items-center space-x-1.5 text-xs text-[#B2B9C8]">
                 <span className="truncate">{currentTrack.artist}</span>
-                {currentTrack.pinnedVideoId ? (
+                {playbackSource === 'cache' ? (
+                  <span className="inline-flex items-center space-x-0.5 text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-500/30 shrink-0">
+                    <HardDrive className="w-2.5 h-2.5" />
+                    <span>Кэш</span>
+                  </span>
+                ) : cachingTrackIds.has(currentTrack.id) ? (
+                  <span className="inline-flex items-center space-x-0.5 text-[10px] font-semibold text-[#00E5FF] bg-[#00E5FF]/15 px-1.5 py-0.5 rounded border border-[#00E5FF]/30 shrink-0">
+                    <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                    <span>Кэш...</span>
+                  </span>
+                ) : currentTrack.pinnedVideoId ? (
                   <span className="text-[#00E5FF] font-medium shrink-0 hidden sm:flex items-center space-x-0.5">
                     <span className="text-[#8E95A5] mr-1.5">•</span>
                     <Pin className="w-2.5 h-2.5 fill-current" />

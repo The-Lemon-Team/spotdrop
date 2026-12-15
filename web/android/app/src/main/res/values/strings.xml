@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SpotDrop</string>
+    <string name="title_activity_main">SpotDrop</string>
+    <string name="package_name">stack.lemon.spotdrop</string>
+    <string name="custom_url_scheme">stack.lemon.spotdrop</string>
+</resources>

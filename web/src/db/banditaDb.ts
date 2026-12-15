@@ -1,10 +1,18 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { TrackCell, MusicProfile, Playlist } from '../types';
+import type {
+  TrackCell,
+  MusicProfile,
+  Playlist,
+  CachedTrackEntry,
+  CachedAudioBlob,
+} from '../types';
 
 export class BanditaDatabase extends Dexie {
   tracks!: EntityTable<TrackCell, 'id'>;
   profiles!: EntityTable<MusicProfile, 'id'>;
   playlists!: EntityTable<Playlist, 'id'>;
+  cachedTracks!: EntityTable<CachedTrackEntry, 'trackId'>;
+  audioBlobs!: EntityTable<CachedAudioBlob, 'trackId'>;
 
   constructor() {
     super('BanditaPlayerDB');
@@ -21,6 +29,11 @@ export class BanditaDatabase extends Dexie {
 
     this.version(3).stores({
       tracks: 'id, profileId, artist, album, title, isFavorite, playCount, addedAt, spotifyOrder, *tags',
+    });
+
+    this.version(4).stores({
+      cachedTracks: 'trackId, profileId, videoId, cachedAt, lastPlayedAt',
+      audioBlobs: 'trackId, videoId',
     });
   }
 }

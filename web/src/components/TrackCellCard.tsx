@@ -1,5 +1,15 @@
 import React, { memo } from 'react';
-import { Play, Pause, Heart, Sliders, Pin, FolderPlus } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Heart,
+  Sliders,
+  Pin,
+  FolderPlus,
+  CheckCircle2,
+  Download,
+  RefreshCw,
+} from 'lucide-react';
 import type { TrackCell } from '../types';
 
 interface TrackCellCardProps {
@@ -7,10 +17,13 @@ interface TrackCellCardProps {
   trackNumber?: number;
   isCurrent: boolean;
   isPlaying: boolean;
+  isCached?: boolean;
+  isCaching?: boolean;
   onPlay: (track: TrackCell) => void;
   onOpenPicker: (track: TrackCell) => void;
   onToggleFavorite: (trackId: string) => void;
   onAddToPlaylist?: (track: TrackCell) => void;
+  onDownloadToCache?: (track: TrackCell) => void;
   onShareTrack?: (track: TrackCell) => void;
 }
 
@@ -19,10 +32,13 @@ export const TrackCellCard = memo<TrackCellCardProps>(function TrackCellCard({
   trackNumber,
   isCurrent,
   isPlaying,
+  isCached,
+  isCaching,
   onPlay,
   onOpenPicker,
   onToggleFavorite,
   onAddToPlaylist,
+  onDownloadToCache,
 }) {
   const handlePlay = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -104,6 +120,20 @@ export const TrackCellCard = memo<TrackCellCardProps>(function TrackCellCard({
                 </span>
               ))}
 
+            {isCached && (
+              <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-500/30">
+                <CheckCircle2 className="w-2.5 h-2.5" />
+                <span>Загружен</span>
+              </span>
+            )}
+
+            {isCaching && !isCached && (
+              <span className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#00E5FF] bg-[#00E5FF]/10 px-1.5 py-0.5 rounded border border-[#00E5FF]/25">
+                <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                <span>Кэш...</span>
+              </span>
+            )}
+
             {track.playCount > 0 && (
               <span className="text-[10px] text-[#8E95A5] font-mono">
                 {track.playCount} {track.playCount === 1 ? 'play' : 'plays'}
@@ -115,6 +145,24 @@ export const TrackCellCard = memo<TrackCellCardProps>(function TrackCellCard({
 
       {/* Action Buttons */}
       <div className="flex items-center space-x-1 sm:space-x-1.5 ml-2 shrink-0">
+        {onDownloadToCache && !isCached && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDownloadToCache(track);
+            }}
+            disabled={isCaching}
+            className="p-1.5 sm:p-2 rounded-lg text-[#8E95A5] hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer disabled:opacity-50"
+            title="Загрузить трек в локальный кэш"
+          >
+            {isCaching ? (
+              <RefreshCw className="w-4 h-4 animate-spin text-[#00E5FF]" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+          </button>
+        )}
+
         {onAddToPlaylist && (
           <button
             onClick={(e) => {

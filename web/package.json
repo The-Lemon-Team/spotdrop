@@ -16,9 +16,16 @@
     "download:status": "node ../scripts/download-tracks.mjs --status",
     "download:test": "node ../scripts/download-tracks.mjs --limit 5 --sync-library",
     "download:batch": "node ../scripts/download-tracks.mjs --batch-size 25 --sync-library",
-    "download:auto": "node ../scripts/download-tracks.mjs --batch-size 25 --auto-loop --cooldown 120 --sync-library"
+    "download:auto": "node ../scripts/download-tracks.mjs --batch-size 25 --auto-loop --cooldown 120 --sync-library",
+    "cap:sync": "npm run build && npx cap sync android",
+    "cap:copy": "npm run build && npx cap copy android",
+    "cap:open:android": "npx cap open android",
+    "android:cap:build": "powershell -ExecutionPolicy Bypass -File scripts/android-cap-deploy.ps1 -SkipInstall",
+    "android:cap:deploy": "powershell -ExecutionPolicy Bypass -File scripts/android-cap-deploy.ps1"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^8.7.1",
     "@tauri-apps/cli": "^2.12.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -27,6 +34,13 @@
     "vite": "^8.3.0"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/network": "^9.0.2",
+    "@capacitor/preferences": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@distube/ytdl-core": "^4.16.12",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/api": "^2.12.4",

@@ -7,10 +7,27 @@ import React, {
   useDeferredValue,
 } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Shuffle, ListMusic, Sparkles, Heart, Music, FolderPlus, Headphones, ArrowUpDown } from 'lucide-react';
+import {
+  Shuffle,
+  ListMusic,
+  Sparkles,
+  Heart,
+  Music,
+  Headphones,
+  ArrowUpDown,
+  DownloadCloud,
+} from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import { Network as CapNetwork } from '@capacitor/network';
 import { db, toggleFavoriteTrack, removeTrackFromPlaylist } from './db/banditaDb';
 import { loadProfileBySlug, ensurePlaylistsSynced, ensureSpotifyOrderSynced } from './importer/spotifyImporter';
-import { isTauriEnvironment } from './auth/authManager';
+import {
+  isTauriEnvironment,
+  isCapacitorEnvironment,
+  hydrateServerConfigFromNative,
+  checkAndEnsureConnection,
+} from './auth/authManager';
 import { Header } from './components/Header';
 import { SearchBar } from './components/SearchBar';
 import { TagsBar } from './components/TagsBar';
@@ -25,6 +42,7 @@ import { AddToPlaylistModal } from './components/AddToPlaylistModal';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PlaylistDetailView } from './components/PlaylistDetailView';
 import { YouTubePlaylistView } from './components/YouTubePlaylistView';
+import { DownloadedTracksView } from './components/DownloadedTracksView';
 import { YouTubeIcon } from './components/YouTubeIcon';
 import { SpotifyIcon } from './components/SpotifyIcon';
 import { Toast, type ToastData } from './components/Toast';
@@ -34,7 +52,14 @@ import type { TrackCell, Playlist } from './types';
 
 const PAGE_SIZE = 50;
 
-type NavTab = 'tracks' | 'spotify_order' | 'playlists' | 'playlist_detail' | 'favorites' | 'youtube_playlist';
+type NavTab =
+  | 'tracks'
+  | 'downloaded'
+  | 'spotify_order'
+  | 'playlists'
+  | 'playlist_detail'
+  | 'favorites'
+  | 'youtube_playlist';
 
 export interface ParsedRoute {
   slug: string | null;
@@ -62,6 +87,8 @@ export function parseRouteFromUrl(): ParsedRoute {
     const sub = decodeURIComponent(matchProfileWithSub[2]).toLowerCase();
     if (sub === 'youtube' || sub === 'youtube_playlist') {
       tab = 'youtube_playlist';
+    } else if (sub === 'downloaded' || sub === 'cache') {
+      tab = 'downloaded';
     } else if (sub === 'playlists') {
       tab = 'playlists';
     } else if (sub === 'favorites') {
@@ -90,6 +117,8 @@ export function parseRouteFromUrl(): ParsedRoute {
     const t = tabParam.toLowerCase().trim();
     if (t === 'youtube' || t === 'youtube_playlist') {
       tab = 'youtube_playlist';
+    } else if (t === 'downloaded' || t === 'cache') {
+      tab = 'downloaded';
     } else if (t === 'playlists') {
       tab = 'playlists';
     } else if (t === 'favorites') {
@@ -128,6 +157,10 @@ export function buildRouteUrl(
     return `/p/${profileSlug}?playlist=${encodeURIComponent(options.playlistId)}`;
   }
 
+  if (tab === 'downloaded') {
+    return `/p/${profileSlug}?tab=downloaded`;
+  }
+
   if (tab === 'playlists') {
     return `/p/${profileSlug}?tab=playlists`;
   }
@@ -148,9 +181,11 @@ export function App() {
   const {
     currentTrack,
     isPlaying,
+    cachingTrackIds,
     playTrack,
     togglePlayPause,
     shuffleAndPlay,
+    downloadTrackToCache,
     queue,
     isQueueView,
     setIsQueueView,
@@ -198,6 +233,16 @@ export function App() {
       () => db.playlists.where('profileId').equals(profileId).toArray(),
       [profileId]
     ) || [];
+
+  // Live query for locally cached/downloaded tracks across device
+  const cachedTracks = useLiveQuery(() => db.cachedTracks.toArray(), []) || [];
+  const cachedTrackIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < cachedTracks.length; i++) {
+      set.add(cachedTracks[i].trackId);
+    }
+    return set;
+  }, [cachedTracks]);
 
   const selectedPlaylist = useMemo(() => {
     if (!selectedPlaylistId) return null;
@@ -263,18 +308,20 @@ export function App() {
         youtubeSourcePlaylistId: targetYtPlId,
       });
 
-      if (opts?.replace) {
-        window.history.replaceState(
-          { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
-          '',
-          targetUrl
-        );
-      } else {
-        window.history.pushState(
-          { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
-          '',
-          targetUrl
-        );
+      if (!isCapacitorEnvironment()) {
+        if (opts?.replace) {
+          window.history.replaceState(
+            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
+            '',
+            targetUrl
+          );
+        } else {
+          window.history.pushState(
+            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
+            '',
+            targetUrl
+          );
+        }
       }
 
       setActiveNavTab(tab);
@@ -291,9 +338,94 @@ export function App() {
     [profileId, selectedPlaylistId, youtubeSourcePlaylistId]
   );
 
+  // Capacitor Native Shell Setup (StatusBar, Network watcher, Hardware Back button)
+  const navStateRef = useRef({
+    inspectingTrack: null as TrackCell | null,
+    trackForPlaylistModal: null as TrackCell | null,
+    isProfileModalOpen: false,
+    isTailscaleModalOpen: false,
+    isDesktopSettingsOpen: false,
+    isQueueView: false,
+    activeNavTab: 'tracks' as NavTab,
+  });
+  navStateRef.current = {
+    inspectingTrack,
+    trackForPlaylistModal,
+    isProfileModalOpen,
+    isTailscaleModalOpen,
+    isDesktopSettingsOpen,
+    isQueueView,
+    activeNavTab,
+  };
+
+  useEffect(() => {
+    if (!isCapacitorEnvironment()) return;
+
+    StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: '#0D0E15' }).catch(() => {});
+
+    let backHandle: { remove: () => Promise<void> } | null = null;
+    let netHandle: { remove: () => Promise<void> } | null = null;
+
+    CapApp.addListener('backButton', () => {
+      const st = navStateRef.current;
+      if (st.inspectingTrack) {
+        setInspectingTrack(null);
+        return;
+      }
+      if (st.trackForPlaylistModal) {
+        setTrackForPlaylistModal(null);
+        return;
+      }
+      if (st.isTailscaleModalOpen) {
+        setIsTailscaleModalOpen(false);
+        return;
+      }
+      if (st.isProfileModalOpen) {
+        setIsProfileModalOpen(false);
+        return;
+      }
+      if (st.isDesktopSettingsOpen) {
+        setIsDesktopSettingsOpen(false);
+        return;
+      }
+      if (st.isQueueView) {
+        setIsQueueView(false);
+        return;
+      }
+      if (st.activeNavTab === 'playlist_detail') {
+        setActiveNavTab('playlists');
+        setSelectedPlaylistId(null);
+        return;
+      }
+      if (st.activeNavTab !== 'tracks') {
+        setActiveNavTab('tracks');
+        return;
+      }
+      CapApp.minimizeApp().catch(() => {});
+    }).then((h) => {
+      backHandle = h;
+    });
+
+    CapNetwork.addListener('networkStatusChange', (status) => {
+      if (status.connected) {
+        checkAndEnsureConnection(true).catch(() => {});
+      }
+    }).then((h) => {
+      netHandle = h;
+    });
+
+    return () => {
+      backHandle?.remove().catch(() => {});
+      netHandle?.remove().catch(() => {});
+    };
+  }, [setIsQueueView]);
+
   // Routing on mount & popstate
   useEffect(() => {
     const initApp = async () => {
+      await hydrateServerConfigFromNative();
+      const conn = await checkAndEnsureConnection(true);
       const route = parseRouteFromUrl();
       const activeSlug = route.slug;
 
@@ -317,21 +449,26 @@ export function App() {
         if (count > 0) {
           setView('player');
           // Also sync playlists and spotifyOrder if needed
-          ensurePlaylistsSynced(profileId).catch(() => {});
-          ensureSpotifyOrderSynced(profileId).catch(() => {});
-        } else if (isTauriEnvironment() || route.tab === 'youtube_playlist') {
-          // Pre-installed SpotDrop Beta Library on desktop or direct /youtube route!
+          if (conn.connected) {
+            ensurePlaylistsSynced(profileId).catch(() => {});
+            ensureSpotifyOrderSynced(profileId).catch(() => {});
+          }
+        } else if (isTauriEnvironment() || isCapacitorEnvironment() || route.tab === 'youtube_playlist') {
+          // Pre-installed SpotDrop Beta Library on Desktop & Capacitor Android (via Tailscale!)
           setIsLoadingProfile(true);
           try {
             const success = await loadProfileBySlug('beta');
             if (success) {
+              setView('player');
+            } else if (isCapacitorEnvironment()) {
+              // Stay inside player shell even if offline so user can open Tailscale settings or Downloaded tab
               setView('player');
             } else {
               setView('landing');
             }
           } catch (err) {
             console.error('Failed to pre-load Bandita library:', err);
-            setView('landing');
+            setView(isCapacitorEnvironment() ? 'player' : 'landing');
           } finally {
             setIsLoadingProfile(false);
           }
@@ -422,7 +559,9 @@ export function App() {
     setIsLoadingProfile(true);
     try {
       const targetSlug = slug === 'profile_default' ? 'beta' : slug;
-      window.history.pushState({}, '', `/p/${targetSlug}`);
+      if (!isCapacitorEnvironment()) {
+        window.history.pushState({}, '', `/p/${targetSlug}`);
+      }
       const success = await loadProfileBySlug(targetSlug);
       if (success) {
         setView('player');
@@ -433,9 +572,40 @@ export function App() {
   };
 
   const handleGoToLanding = () => {
-    window.history.pushState({}, '', '/');
+    if (!isCapacitorEnvironment()) {
+      window.history.pushState({}, '', '/');
+    }
     setView('landing');
   };
+
+  const handleDownloadTrackToCache = useCallback(
+    async (track: TrackCell) => {
+      showToast(`Загрузка в кэш: «${track.title}»...`, 'info');
+      const ok = await downloadTrackToCache(track);
+      if (ok) {
+        showToast(`Сохранено в «Загруженные»: «${track.title}»`, 'success');
+      } else {
+        showToast(`Не удалось кэшировать «${track.title}»`, 'error');
+      }
+    },
+    [downloadTrackToCache, showToast]
+  );
+
+  const handleServerChanged = useCallback(
+    async (message: string) => {
+      showToast(message, 'info');
+      const count = await db.tracks.count();
+      if (count === 0) {
+        setIsLoadingProfile(true);
+        try {
+          await loadProfileBySlug('beta');
+        } finally {
+          setIsLoadingProfile(false);
+        }
+      }
+    },
+    [showToast]
+  );
 
   // Pre-normalized search index for O(1) string lookup per track
   const searchIndex = useMemo(() => {
@@ -778,6 +948,19 @@ export function App() {
           </button>
 
           <button
+            onClick={() => navigateToTab('downloaded')}
+            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeNavTab === 'downloaded'
+                ? 'bg-emerald-400 text-[#0D0E15] shadow-lg shadow-emerald-400/25'
+                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-emerald-300 border border-[#2B2F42]'
+            }`}
+          >
+            <DownloadCloud className="w-4 h-4" />
+            <span>Загруженные</span>
+            <span className="font-mono text-[11px] opacity-80">({cachedTracks.length})</span>
+          </button>
+
+          <button
             onClick={() => navigateToTab('spotify_order')}
             className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeNavTab === 'spotify_order'
@@ -833,7 +1016,19 @@ export function App() {
         </div>
 
         {/* View Content Branching */}
-        {activeNavTab === 'youtube_playlist' ? (
+        {activeNavTab === 'downloaded' ? (
+          <DownloadedTracksView
+            cachedEntries={cachedTracks}
+            allTracks={rawTracks}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            cachingCount={cachingTrackIds.size}
+            onPlayTrack={handlePlayTrack}
+            onShuffleAndPlay={shuffleAndPlay}
+            onGoToAllTracks={() => navigateToTab('tracks')}
+            onToast={showToast}
+          />
+        ) : activeNavTab === 'youtube_playlist' ? (
           <YouTubePlaylistView
             tracks={rawTracks}
             playlists={playlists}
@@ -1025,10 +1220,13 @@ export function App() {
                         trackNumber={trackNum}
                         isCurrent={isCurrent}
                         isPlaying={isCurrent && isPlaying}
+                        isCached={cachedTrackIdSet.has(track.id)}
+                        isCaching={cachingTrackIds.has(track.id)}
                         onPlay={handlePlayTrack}
                         onOpenPicker={handleOpenPicker}
                         onToggleFavorite={handleToggleFavorite}
                         onAddToPlaylist={(t) => setTrackForPlaylistModal(t)}
+                        onDownloadToCache={handleDownloadTrackToCache}
                       />
                     );
                   })}
@@ -1076,6 +1274,7 @@ export function App() {
       <TailscaleInfoModal
         isOpen={isTailscaleModalOpen}
         onClose={() => setIsTailscaleModalOpen(false)}
+        onServerChanged={handleServerChanged}
       />
 
       {/* Desktop Cache & Gateway Settings Modal */}
