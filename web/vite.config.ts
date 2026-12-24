@@ -6,11 +6,17 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error - mjs import
-import { searchYouTube, proxyAudioStream, DEFAULT_HTTP_PROXY, DEFAULT_SOCKS_PROXY } from './server/youtubeProxy.mjs';
+import { searchYouTube, proxyAudioStream, resolveStreamUrl, DEFAULT_HTTP_PROXY, DEFAULT_SOCKS_PROXY } from './server/youtubeProxy.mjs';
+// @ts-expect-error - mjs import
+import { proxyYouTubeThumbnail } from './server/artworkProxy.mjs';
 // @ts-expect-error - mjs import
 import { getLocalAudioFile, serveLocalAudioStream, getOfflineCacheStatus } from './server/offlineAudio.mjs';
 // @ts-expect-error - mjs import
 import { getTailscaleIp, getLanIp, PORT } from './server/authConfig.mjs';
+// @ts-expect-error - mjs import
+import { fetchLiveCharts } from './server/chartsService.mjs';
+// @ts-expect-error - mjs import
+import { fetchArtistProfile, fetchAlbumTracks } from './server/artistService.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -98,9 +104,76 @@ export default defineConfig({
             return;
           }
 
+          // 2.0.1 Pre-warm next track stream URL
+          if (url.pathname === '/api/prewarm') {
+            const videoId = url.searchParams.get('videoId');
+            const proxy = url.searchParams.get('proxy') || DEFAULT_HTTP_PROXY;
+            if (!videoId) return sendJson(400, { error: 'Missing videoId parameter' });
+            const localFile = getLocalAudioFile(videoId);
+            if (localFile) return sendJson(200, { ready: true, source: 'local' });
+            try {
+              await resolveStreamUrl(videoId, proxy);
+              return sendJson(200, { ready: true, source: 'stream' });
+            } catch (err: unknown) {
+              const message = err instanceof Error ? err.message : 'Prewarm failed';
+              return sendJson(200, { ready: false, error: message });
+            }
+          }
+
+          // 2.0.2 Proxied YouTube Thumbnail endpoint
+          if (url.pathname === '/api/thumb') {
+            const videoId = url.searchParams.get('videoId');
+            const quality = url.searchParams.get('q') || 'hq';
+            const proxy = url.searchParams.get('proxy') || DEFAULT_HTTP_PROXY;
+            await proxyYouTubeThumbnail(req, res, videoId, quality, proxy);
+            return;
+          }
+
           // 2.1 Offline Status endpoint
           if (url.pathname === '/api/offline-status') {
             return sendJson(200, getOfflineCacheStatus());
+          }
+
+          // 2.2 Live Music Charts endpoint
+          if (url.pathname === '/api/charts') {
+            const region = url.searchParams.get('region') || 'us';
+            try {
+              const charts = await fetchLiveCharts(region);
+              return sendJson(200, charts);
+            } catch (err: unknown) {
+              const message = err instanceof Error ? err.message : 'Charts unavailable';
+              return sendJson(500, { error: message });
+            }
+          }
+
+          // 2.3 Artist Profile & Album endpoints
+          if (url.pathname === '/api/artist') {
+            const name = url.searchParams.get('name');
+            if (!name || !name.trim()) {
+              return sendJson(400, { error: 'Missing query parameter name' });
+            }
+            try {
+              const data = await fetchArtistProfile(name);
+              return sendJson(200, data);
+            } catch (err: unknown) {
+              const message = err instanceof Error ? err.message : 'Artist profile unavailable';
+              return sendJson(500, { error: message });
+            }
+          }
+
+          if (url.pathname === '/api/artist/album') {
+            const albumId = url.searchParams.get('id');
+            const provider = url.searchParams.get('provider') || 'deezer';
+            if (!albumId) {
+              return sendJson(400, { error: 'Missing query parameter id' });
+            }
+            try {
+              const data = await fetchAlbumTracks(albumId, provider);
+              return sendJson(200, data);
+            } catch (err: unknown) {
+              const message = err instanceof Error ? err.message : 'Album tracks unavailable';
+              return sendJson(500, { error: message });
+            }
           }
 
           // 3. Health & Proxy configuration endpoint
@@ -157,7 +230,7 @@ export default defineConfig({
           if (profileMatch && req.method === 'GET') {
             const pId = decodeURIComponent(profileMatch[1]).toLowerCase();
             const sub = profileMatch[2];
-            const isMaster = pId === 'bandita' || pId === 'default' || pId === 'profile_default';
+            const isMaster = pId === 'beta' || pId === 'bandita' || pId === 'default' || pId === 'profile_default';
 
             if (isMaster) {
               if (!sub) {
@@ -198,7 +271,7 @@ export default defineConfig({
 
           if (profileMatch && (req.method === 'POST' || req.method === 'PUT') && profileMatch[2] === 'playlists') {
             const pId = decodeURIComponent(profileMatch[1]).toLowerCase();
-            const isMaster = pId === 'bandita' || pId === 'default' || pId === 'profile_default';
+            const isMaster = pId === 'beta' || pId === 'bandita' || pId === 'default' || pId === 'profile_default';
             const targetFile = isMaster
               ? path.resolve(DEFAULTS_DIR, 'default/Playlist1.json')
               : path.join(PROFILES_DIR, pId, 'Playlist1.json');

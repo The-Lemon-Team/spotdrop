@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { X, Plus, Check, ListMusic, Search, Music, FolderPlus } from 'lucide-react';
+import { X, Plus, Check, ListMusic, Search, FolderPlus } from 'lucide-react';
 import { db, createPlaylist, toggleTrackInPlaylist } from '../db/banditaDb';
 import type { TrackCell } from '../types';
+import { TrackCoverArt } from './VinylDisc';
+import { getTrackArtworkUrl } from '../utils/coverArt';
 
 interface AddToPlaylistModalProps {
   isOpen: boolean;
@@ -102,13 +104,13 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 
         {/* Selected Track Preview */}
         <div className="px-4 py-3 bg-[#11131c] border-b border-[#2B2F42]/60 flex items-center space-x-3">
-          <div className="w-10 h-10 rounded-lg bg-[#212433] flex items-center justify-center shrink-0 overflow-hidden border border-[#2B2F42]">
-            {track.pinnedThumbnail ? (
-              <img src={track.pinnedThumbnail} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <Music className="w-5 h-5 text-[#00E5FF]" />
-            )}
-          </div>
+          <TrackCoverArt
+            artworkUrl={getTrackArtworkUrl(track, 'mq')}
+            title={track.title}
+            artist={track.artist}
+            sizeClass="w-10 h-10"
+            roundedClass="rounded-lg"
+          />
           <div className="min-w-0 flex-1">
             <h4 className="text-xs sm:text-sm font-semibold text-white truncate">{track.title}</h4>
             <p className="text-xs text-[#8E95A5] truncate">

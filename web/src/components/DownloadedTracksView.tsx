@@ -21,6 +21,8 @@ import {
   setAutoCacheEnabled,
 } from '../cache/audioCache';
 import { isCapacitorEnvironment } from '../auth/authManager';
+import { TrackCoverArt } from './VinylDisc';
+import { getVideoThumbnailUrl, proxyThumbnailUrl } from '../utils/coverArt';
 
 interface DownloadedTracksViewProps {
   cachedEntries: CachedTrackEntry[];
@@ -314,24 +316,37 @@ export const DownloadedTracksView: React.FC<DownloadedTracksViewProps> = ({
                 }`}
               >
                 <div className="flex items-center space-x-3 min-w-0 flex-1">
-                  {/* Play / Thumbnail button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPlayTrack(track, playableQueue, idx);
-                    }}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                      isTrackPlaying
-                        ? 'bg-emerald-400 text-[#0D0E15]'
-                        : 'bg-[#212433] group-hover:bg-emerald-400 text-emerald-400 group-hover:text-[#0D0E15]'
-                    }`}
-                  >
-                    {isTrackPlaying ? (
-                      <Pause className="w-5 h-5 fill-current" />
-                    ) : (
-                      <Play className="w-5 h-5 ml-0.5 fill-current" />
-                    )}
-                  </button>
+                  {/* Cover Art with Play/Pause Overlay */}
+                  <div className="relative shrink-0">
+                    <TrackCoverArt
+                      artworkUrl={
+                        proxyThumbnailUrl(entry.thumbnailUrl, 'mq') ||
+                        getVideoThumbnailUrl(entry.videoId, 'mq')
+                      }
+                      title={entry.title}
+                      artist={entry.artist}
+                      sizeClass="w-11 h-11"
+                      roundedClass="rounded-xl"
+                      isPlaying={isTrackPlaying}
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPlayTrack(track, playableQueue, idx);
+                      }}
+                      className={`absolute inset-0 z-20 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                        isTrackPlaying
+                          ? 'bg-black/55 opacity-100 text-emerald-400'
+                          : 'bg-black/45 opacity-0 group-hover:opacity-100 text-emerald-300'
+                      }`}
+                    >
+                      {isTrackPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Play className="w-4 h-4 ml-0.5 fill-current" />
+                      )}
+                    </button>
+                  </div>
 
                   {/* Track Info */}
                   <div className="min-w-0 flex-1">

@@ -7,13 +7,14 @@ import {
   Plus,
   Search,
   Trash2,
-  Sparkles,
   Clock,
-  Music2,
+  Share2,
 } from 'lucide-react';
 import { db, createPlaylist, deletePlaylist } from '../db/banditaDb';
 import type { Playlist, TrackCell } from '../types';
 import { YouTubeIcon } from './YouTubeIcon';
+import { getPlaylistCovers } from '../utils/coverArt';
+import { PlaylistCoverCollage } from './VinylDisc';
 
 interface PlaylistsViewProps {
   profileId: string;
@@ -23,15 +24,6 @@ interface PlaylistsViewProps {
   onToast: (msg: string, type?: 'success' | 'info' | 'error') => void;
   onOpenAsYouTubePlaylist?: (playlist: Playlist) => void;
 }
-
-const GRADIENT_PALETTES = [
-  'from-cyan-500/30 to-blue-600/30 border-cyan-500/30 text-cyan-400',
-  'from-pink-500/30 to-rose-600/30 border-pink-500/30 text-pink-400',
-  'from-purple-500/30 to-indigo-600/30 border-purple-500/30 text-purple-400',
-  'from-emerald-500/30 to-teal-600/30 border-emerald-500/30 text-emerald-400',
-  'from-amber-500/30 to-orange-600/30 border-amber-500/30 text-amber-400',
-  'from-fuchsia-500/30 to-violet-600/30 border-fuchsia-500/30 text-fuchsia-400',
-];
 
 export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   profileId,
@@ -50,6 +42,22 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
       () => db.playlists.where('profileId').equals(profileId).toArray(),
       [profileId]
     ) || [];
+
+  const profileTracks =
+    useLiveQuery(
+      () => db.tracks.where('profileId').equals(profileId).toArray(),
+      [profileId]
+    ) || [];
+
+  const trackMap = useMemo(() => {
+    const map = new Map<string, TrackCell>();
+    for (let i = 0; i < profileTracks.length; i++) {
+      const t = profileTracks[i];
+      map.set(t.id, t);
+      map.set(`${t.artist.toLowerCase().trim()}|${t.title.toLowerCase().trim()}`, t);
+    }
+    return map;
+  }, [profileTracks]);
 
   const filteredPlaylists = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -82,157 +90,160 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-6">
       {/* Top Banner & Actions */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
         <div>
-          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center space-x-2">
-            <span>Плейлисты Spotify</span>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-[#00E5FF]/10 text-[#00E5FF] border border-[#00E5FF]/20 font-bold">
+          <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#F5F5F0] tracking-tight flex items-center space-x-2.5">
+            <span>Плейлисты</span>
+            <span className="text-xs font-mono-tabular px-2.5 py-0.5 rounded-full bg-[#E8FF47]/15 text-[#E8FF47] border border-[#E8FF47]/30 font-bold">
               {playlists.length}
             </span>
           </h2>
-          <p className="text-xs text-[#8E95A5]">
-            Точная копия ваших плейлистов из экспорта Spotify с сохранением порядка треков
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Виниловые конверты вашей коллекции с обложками и быстрым запуском
           </p>
         </div>
 
-        <div className="flex items-center space-x-2 w-full sm:w-auto">
-          {/* Create Playlist Button */}
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-4 py-2 rounded-xl bg-[#00E5FF] hover:bg-[#00E5FF]/90 text-[#0D0E15] font-bold text-xs shadow-lg shadow-[#00E5FF]/20 transition-all active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Создать плейлист</span>
-          </button>
-        </div>
+        <button
+          onClick={() => setShowCreateModal(true)}
+          className="w-full sm:w-auto flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-full bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] font-extrabold text-xs shadow-lg shadow-[#E8FF47]/20 transition-all active:scale-95 cursor-pointer"
+        >
+          <Plus className="w-4 h-4 stroke-[3]" />
+          <span>Создать плейлист</span>
+        </button>
       </div>
 
       {/* Search Input */}
       <div className="relative">
-        <Search className="w-4 h-4 text-[#8E95A5] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           type="text"
           placeholder="Поиск по названию плейлиста..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full bg-[#161822] border border-[#2B2F42] focus:border-[#00E5FF] rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm text-white placeholder-[#8E95A5] outline-none transition-colors"
+          className="w-full bg-[#111115] border border-white/[0.08] focus:border-[#E8FF47]/60 rounded-2xl pl-10 pr-4 py-3 text-xs sm:text-sm text-[#F5F5F0] placeholder-zinc-500 outline-none transition-colors"
         />
       </div>
 
-      {/* Playlists Grid */}
+      {/* Playlists Vinyl Sleeve Grid */}
       {filteredPlaylists.length === 0 ? (
         <div className="py-20 text-center flex flex-col items-center justify-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#161822] border border-[#2B2F42] flex items-center justify-center mb-3 text-[#00E5FF]">
+          <div className="w-14 h-14 rounded-2xl bg-[#111115] border border-white/[0.08] flex items-center justify-center mb-3 text-[#E8FF47]">
             <ListMusic className="w-7 h-7" />
           </div>
-          <h3 className="text-base font-bold text-white mb-1">
-            {searchQuery.trim() ? 'Плейлисты не найдены' : 'Нет доступных плейлистов'}
+          <h3 className="text-base font-bold text-[#F5F5F0] mb-1">
+            {searchQuery.trim() ? 'Плейлисты не найдены' : 'Пока нет плейлистов'}
           </h3>
-          <p className="text-xs text-[#8E95A5] max-w-sm mb-4">
+          <p className="text-xs text-zinc-400 max-w-sm">
             {searchQuery.trim()
               ? `По запросу «${searchQuery}» ничего не найдено`
-              : 'Загрузите экспорт Playlist1.json или создайте свой плейлист'}
+              : 'Создайте свой первый плейлист или импортируйте JSON-подборку'}
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredPlaylists.map((pl, idx) => {
-            const palette = GRADIENT_PALETTES[idx % GRADIENT_PALETTES.length];
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+          {filteredPlaylists.map((pl) => {
+            const covers = getPlaylistCovers(pl, trackMap, 4);
             const trackCount = pl.trackCount || (pl.trackIds ? pl.trackIds.length : 0);
 
             return (
               <div
                 key={pl.id}
                 onClick={() => onSelectPlaylist(pl.id)}
-                className="group relative bg-[#161822] hover:bg-[#1D2130] border border-[#2B2F42] hover:border-[#00E5FF]/50 rounded-2xl p-4 transition-all duration-200 cursor-pointer shadow-lg hover:shadow-[#00E5FF]/5 flex flex-col justify-between"
+                className="group relative bg-[#111115] hover:bg-[#17171F] border border-white/[0.07] hover:border-white/[0.16] rounded-2xl p-2.5 sm:p-3 transition-all duration-300 cursor-pointer flex flex-col justify-between shadow-lg min-w-0"
               >
-                <div>
-                  {/* Top Art & Badge */}
-                  <div className="flex items-start justify-between mb-3">
-                    <div
-                      className={`w-12 h-12 rounded-xl bg-gradient-to-br ${palette} border flex items-center justify-center shadow-md`}
-                    >
-                      <ListMusic className="w-6 h-6 fill-current/20" />
-                    </div>
+                <div className="min-w-0">
+                  {/* Cover Art Square */}
+                  <div className="relative w-full aspect-square mb-2.5 sm:mb-3">
+                    <PlaylistCoverCollage
+                      covers={covers}
+                      name={pl.name}
+                      subtitle="Playlist"
+                    />
 
-                    <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {/* Top-right hover utility buttons (desktop hover only — never invisible touch traps on mobile) */}
+                    <div className="hidden sm:flex absolute top-2 right-2 items-center space-x-1 opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-opacity z-20">
+                      {onSharePlaylist && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSharePlaylist(pl);
+                          }}
+                          className="p-1.5 rounded-lg bg-black/70 hover:bg-black text-zinc-200 hover:text-[#E8FF47] backdrop-blur-md cursor-pointer"
+                          title="Поделиться ссылкой"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {onOpenAsYouTubePlaylist && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenAsYouTubePlaylist(pl);
                           }}
-                          className="p-1.5 rounded-lg bg-[#212433] hover:bg-red-950/60 text-[#8E95A5] hover:text-red-400 transition-colors"
+                          className="p-1.5 rounded-lg bg-black/70 hover:bg-black text-zinc-200 hover:text-red-400 backdrop-blur-md cursor-pointer"
                           title="Открыть как YouTube-плейлист"
                         >
                           <YouTubeIcon className="w-3.5 h-3.5" />
                         </button>
                       )}
-
                       {pl.id.startsWith('pl_') && !pl.id.includes('summer') && !pl.id.includes('feb') && (
                         <button
                           onClick={(e) => handleDelete(e, pl)}
-                          className="p-1.5 rounded-lg bg-[#212433] hover:bg-rose-950 text-[#8E95A5] hover:text-rose-400 transition-colors"
+                          className="p-1.5 rounded-lg bg-black/70 hover:bg-rose-950 text-zinc-200 hover:text-rose-400 backdrop-blur-md cursor-pointer"
                           title="Удалить плейлист"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
+
+                    {/* Bottom-right Play / Shuffle (Play always visible on touch devices; Shuffle hover-only on sm+) */}
+                    <div className="absolute inset-0 rounded-xl bg-gradient-to-t from-black/75 via-transparent to-transparent opacity-60 group-hover:opacity-90 transition-opacity pointer-events-none" />
+                    <div className="absolute bottom-2 right-2 flex items-center space-x-1.5 z-20">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayPlaylist(pl, true);
+                        }}
+                        disabled={trackCount === 0}
+                        className="hidden sm:flex w-8 h-8 rounded-full bg-black/70 hover:bg-black text-white border border-white/15 items-center justify-center disabled:opacity-40 cursor-pointer opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-opacity"
+                        title="Перемешать"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayPlaylist(pl, false);
+                        }}
+                        disabled={trackCount === 0}
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] flex items-center justify-center shadow-lg disabled:opacity-40 cursor-pointer opacity-95 sm:opacity-0 sm:translate-y-1 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 transition-all"
+                        title="Слушать"
+                      >
+                        <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5" />
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Playlist Name */}
-                  <h3 className="text-sm sm:text-base font-bold text-white group-hover:text-[#00E5FF] transition-colors truncate mb-1">
+                  {/* Playlist Name & Meta */}
+                  <h3 className="text-xs sm:text-sm font-bold text-[#F5F5F0] group-hover:text-[#E8FF47] transition-colors truncate">
                     {pl.name}
                   </h3>
-
-                  {/* Metadata */}
-                  <div className="flex items-center space-x-2 text-xs text-[#8E95A5] mb-4">
-                    <span className="text-[#00E5FF] font-semibold">{trackCount} треков</span>
+                  <div className="flex items-center space-x-1.5 text-[11px] text-zinc-500 mt-0.5 min-w-0">
+                    <span className="font-mono-tabular text-zinc-300 font-semibold whitespace-nowrap shrink-0">
+                      {trackCount} треков
+                    </span>
                     {pl.lastModifiedDate && (
                       <>
-                        <span>•</span>
-                        <span className="flex items-center space-x-1">
-                          <Clock className="w-3 h-3" />
-                          <span>{pl.lastModifiedDate}</span>
+                        <span className="hidden sm:inline shrink-0">•</span>
+                        <span className="hidden sm:flex items-center space-x-0.5 truncate">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{pl.lastModifiedDate}</span>
                         </span>
                       </>
                     )}
-                  </div>
-                </div>
-
-                {/* Bottom Quick Play Actions */}
-                <div className="flex items-center justify-between pt-3 border-t border-[#2B2F42]/60">
-                  <span className="text-[11px] text-[#8E95A5] group-hover:text-[#B2B9C8] transition-colors">
-                    Открыть плейлист →
-                  </span>
-
-                  <div className="flex items-center space-x-1.5">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlayPlaylist(pl, true);
-                      }}
-                      disabled={trackCount === 0}
-                      className="p-2 rounded-xl bg-[#212433] hover:bg-[#2B2F42] text-[#B2B9C8] hover:text-[#00E5FF] disabled:opacity-40 transition-all cursor-pointer"
-                      title="Перемешать и воспроизвести"
-                    >
-                      <Shuffle className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlayPlaylist(pl, false);
-                      }}
-                      disabled={trackCount === 0}
-                      className="p-2 rounded-xl bg-[#00E5FF] hover:bg-[#00E5FF]/90 text-[#0D0E15] disabled:opacity-40 transition-all active:scale-95 cursor-pointer shadow-md shadow-[#00E5FF]/20"
-                      title="Воспроизвести плейлист"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                    </button>
                   </div>
                 </div>
               </div>
@@ -243,38 +254,41 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
 
       {/* Create Playlist Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+          onClick={() => setShowCreateModal(false)}
+        >
           <div
-            className="w-full max-w-sm bg-[#161822] border border-[#2B2F42] rounded-2xl p-5 shadow-2xl"
+            className="w-full max-w-sm bg-[#14141A] border border-white/[0.1] rounded-3xl p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-bold text-white mb-1">Создать новый плейлист</h3>
-            <p className="text-xs text-[#8E95A5] mb-4">
-              Введите название плейлиста для вашей библиотеки
+            <h3 className="font-display text-lg font-extrabold text-[#F5F5F0] mb-1">
+              Новый плейлист
+            </h3>
+            <p className="text-xs text-zinc-400 mb-4">
+              Соберите свою виниловую подборку треков
             </p>
-
             <form onSubmit={handleCreatePlaylist} className="space-y-4">
               <input
                 type="text"
                 autoFocus
-                placeholder="Название плейлиста..."
+                placeholder="Например: Ночной винил"
                 value={newPlaylistName}
                 onChange={(e) => setNewPlaylistName(e.target.value)}
-                className="w-full bg-[#0D0E15] border border-[#2B2F42] focus:border-[#00E5FF] rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#8E95A5] outline-none"
+                className="w-full bg-[#09090B] border border-white/[0.1] focus:border-[#E8FF47] rounded-xl px-4 py-2.5 text-sm text-[#F5F5F0] placeholder-zinc-500 outline-none"
               />
-
               <div className="flex items-center justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-3.5 py-2 rounded-xl bg-[#212433] hover:bg-[#2B2F42] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs font-semibold text-zinc-300 cursor-pointer"
                 >
                   Отмена
                 </button>
                 <button
                   type="submit"
                   disabled={!newPlaylistName.trim()}
-                  className="px-4 py-2 rounded-xl bg-[#00E5FF] hover:bg-[#00E5FF]/90 disabled:opacity-40 text-xs font-bold text-[#0D0E15] transition-all cursor-pointer shadow-md shadow-[#00E5FF]/15"
+                  className="px-4 py-2 rounded-xl bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
                 >
                   Создать
                 </button>

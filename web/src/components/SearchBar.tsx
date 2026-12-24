@@ -9,23 +9,23 @@ interface SearchBarProps {
 export const SearchBar: React.FC<SearchBarProps> = memo(function SearchBar({ value, onChange }) {
   return (
     <div className="relative w-full">
-      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-        <Search className="w-5 h-5 text-[#00E5FF]" />
+      <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+        <Search className="w-4 h-4 text-[#E8FF47]" />
       </div>
 
       <input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search title, artist, album, or #tag..."
-        className="w-full pl-11 pr-10 py-3 bg-[#161822] hover:bg-[#1A1D2A] focus:bg-[#1A1D2A] border border-[#2B2F42] focus:border-[#00E5FF] rounded-xl text-[#F3F4F6] placeholder-[#8E95A5] text-sm font-medium transition-all outline-none shadow-inner"
+        placeholder="Поиск по трекам, артистам, альбомам или #тегам..."
+        className="w-full pl-11 pr-10 py-3 bg-[#111115] hover:bg-[#16161D] focus:bg-[#16161D] border border-white/[0.08] focus:border-[#E8FF47]/60 rounded-2xl text-[#F5F5F0] placeholder-zinc-500 text-sm font-medium transition-all outline-none"
       />
 
       {value && (
         <button
           onClick={() => onChange('')}
-          className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#8E95A5] hover:text-[#F3F4F6] transition-colors cursor-pointer"
-          title="Clear search"
+          className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-zinc-500 hover:text-[#F5F5F0] transition-colors cursor-pointer"
+          title="Очистить поиск"
         >
           <X className="w-4 h-4" />
         </button>

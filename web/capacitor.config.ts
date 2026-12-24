@@ -10,13 +10,13 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: true,
-    backgroundColor: '#0D0E15',
+    backgroundColor: '#09090B',
   },
   plugins: {
     StatusBar: {
       overlaysWebView: false,
       style: 'DARK',
-      backgroundColor: '#0D0E15',
+      backgroundColor: '#09090B',
     },
   },
 };

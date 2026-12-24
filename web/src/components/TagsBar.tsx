@@ -6,7 +6,7 @@ interface TagsBarProps {
   availableTags?: string[];
 }
 
-const BASE_TAGS = ['#all', '#favorites', '#summer', '#studio', '#spring', '#library', '#trance'];
+const BASE_TAGS = ['#all', '#favorites', '#charts', '#summer', '#studio', '#spring', '#library'];
 
 export const TagsBar: React.FC<TagsBarProps> = memo(function TagsBar({
   selectedTag,
@@ -25,10 +25,10 @@ export const TagsBar: React.FC<TagsBarProps> = memo(function TagsBar({
           <button
             key={tag}
             onClick={() => onSelectTag(tag)}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all border cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all border cursor-pointer ${
               isSelected
-                ? 'bg-[#00E5FF] text-[#0D0E15] border-[#00E5FF] shadow-md shadow-[#00E5FF]/20 font-bold'
-                : 'bg-[#161822] text-[#B2B9C8] hover:text-[#F3F4F6] border-[#2B2F42] hover:border-[#00E5FF]/40'
+                ? 'bg-[#E8FF47] text-[#09090B] border-[#E8FF47] shadow-md shadow-[#E8FF47]/15 font-bold'
+                : 'bg-[#111115] text-zinc-400 hover:text-[#F5F5F0] border-white/[0.08] hover:border-white/[0.2]'
             }`}
           >
             {tag}

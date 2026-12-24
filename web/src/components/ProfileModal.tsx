@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Upload, Plus, Check, Music2, RefreshCw, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Upload, Plus, Check, Music2, RefreshCw } from 'lucide-react';
 import type { MusicProfile } from '../types';
 import { db, setCurrentProfile } from '../db/banditaDb';
 import { importSpotifyData, initializeDefaultsIfEmpty } from '../importer/spotifyImporter';
@@ -22,6 +22,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = React.memo(function Pro
   const [newProfileName, setNewProfileName] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -118,30 +127,30 @@ export const ProfileModal: React.FC<ProfileModalProps> = React.memo(function Pro
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
       <div className="w-full max-w-xl bg-[#0D0E15] border border-[#2B2F42] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-[#2B2F42] bg-[#161822]/60">
-          <div>
-            <h2 className="text-lg font-bold text-[#F3F4F6] flex items-center space-x-2">
-              <Music2 className="w-5 h-5 text-[#00E5FF]" />
-              <span>Music Profiles & Spotify Binding</span>
+        <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-[#2B2F42] bg-[#161822]/60 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-[#F3F4F6] flex items-center space-x-2">
+              <Music2 className="w-5 h-5 text-[#E8FF47] shrink-0" />
+              <span className="truncate">Профили и импорт Spotify</span>
             </h2>
             <p className="text-xs text-[#B2B9C8] mt-0.5">
-              100% Client-side library stored locally in your browser (IndexedDB).
+              Локальная библиотека хранится в вашем устройстве (IndexedDB).
             </p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#8E95A5] hover:text-[#F3F4F6] hover:bg-[#212433] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#8E95A5] hover:text-[#F3F4F6] hover:bg-[#212433] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-5 flex-1 overflow-y-auto space-y-6">
+        <div className="p-4 sm:p-5 pb-8 flex-1 overflow-y-auto space-y-5">
           {/* Profiles Section */}
           <div>
             <h3 className="text-xs font-bold text-[#8E95A5] uppercase tracking-wider mb-2.5">
-              Local Profiles
+              Локальные профили
             </h3>
             <div className="space-y-2">
               {profiles.map((prof) => {
@@ -203,13 +212,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = React.memo(function Pro
 
           {/* Spotify JSON Binding */}
           <div className="p-4 rounded-xl bg-[#161822] border border-[#2B2F42] space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#F3F4F6] flex items-center space-x-2">
-                <Upload className="w-4 h-4 text-[#00E5FF]" />
-                <span>Bind Spotify Export JSON</span>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#F3F4F6] flex items-center space-x-2 min-w-0">
+                <Upload className="w-4 h-4 text-[#E8FF47] shrink-0" />
+                <span className="truncate">Импорт Spotify JSON</span>
               </h3>
-              <span className="text-[10px] text-[#00E5FF] font-mono px-2 py-0.5 rounded bg-[#00E5FF]/10">
-                Offline Parsing
+              <span className="text-[10px] text-[#E8FF47] font-mono px-2 py-0.5 rounded bg-[#E8FF47]/10 whitespace-nowrap shrink-0">
+                Оффлайн парсинг
               </span>
             </div>
             <p className="text-xs text-[#B2B9C8] leading-relaxed">
@@ -243,26 +252,26 @@ export const ProfileModal: React.FC<ProfileModalProps> = React.memo(function Pro
           </div>
 
           {/* Quick Actions / Reset defaults */}
-          <div className="flex items-center justify-between pt-1 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-2 text-xs">
             <span className="text-[#8E95A5]">Нужен тестовый образец?</span>
             <button
               onClick={handleReloadDefaults}
               disabled={isImporting}
-              className="text-[#00E5FF] hover:underline font-semibold flex items-center space-x-1 cursor-pointer"
+              className="text-[#E8FF47] hover:underline font-semibold flex items-center space-x-1 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Загрузить тестовый Beta-плейлист</span>
+              <span>Загрузить Beta-плейлист</span>
             </button>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-[#2B2F42] bg-[#161822]/60 flex justify-end">
+        <div className="p-4 border-t border-[#2B2F42] bg-[#161822]/60 flex justify-end shrink-0">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-[#00E5FF] hover:bg-[#00E5FF]/90 text-[#0D0E15] font-bold text-xs transition-colors cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] font-extrabold text-xs transition-colors cursor-pointer"
           >
-            Done
+            Готово
           </button>
         </div>
       </div>

@@ -21,6 +21,7 @@ import type { TrackCell, Playlist } from '../types';
 import { YouTubeIcon } from './YouTubeIcon';
 import { YouTubeApiModal } from './YouTubeApiModal';
 import { YouTubeExportModal } from './YouTubeExportModal';
+import { getTrackArtworkUrl, getVideoThumbnailUrl, getVinylPalette, getTrackInitials } from '../utils/coverArt';
 
 interface YouTubePlaylistViewProps {
   tracks: TrackCell[];
@@ -87,14 +88,15 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
   onAddToPlaylist,
   onToggleFavorite,
 }: YouTubeTrackRowProps) {
+  const [thumbFailed, setThumbFailed] = useState(false);
   const videoId = track.pinnedVideoId;
   const videoTitle = track.pinnedTitle || `${track.artist} - ${track.title}`;
   const channel = track.pinnedChannel || track.artist;
   const duration = track.pinnedDuration;
-  const thumbnail =
-    track.pinnedThumbnail ||
-    (videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : undefined);
+  const thumbnail = getTrackArtworkUrl(track, 'mq') || getVideoThumbnailUrl(videoId, 'mq');
   const youtubeWatchUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : null;
+  const palette = getVinylPalette(`${track.artist}|${track.title}`);
+  const initials = getTrackInitials(track.title, track.artist);
 
   const handleRowClick = () => {
     onPlay(track);
@@ -128,16 +130,16 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
   return (
     <div
       onClick={handleRowClick}
-      className={`content-visibility-auto group flex items-center justify-between p-2.5 sm:p-3 rounded-2xl border transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer ${
+      className={`content-visibility-auto group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-2xl border transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer overflow-hidden ${
         isCurrent
           ? 'bg-[#1D1B24] border-red-500/60 shadow-lg shadow-red-500/10'
-          : 'bg-[#161822] hover:bg-[#1D202D] border-[#2B2F42] hover:border-red-500/30'
+          : 'bg-[#111115] hover:bg-[#17171F] border-white/[0.07] hover:border-red-500/35'
       }`}
     >
-      {/* Left Side: Index + 16:9 Thumbnail + Info */}
-      <div className="flex items-center space-x-3 sm:space-x-4 min-w-0 flex-1">
+      {/* Top / Left Side: Index + 16:9 Thumbnail + Info */}
+      <div className="flex items-start sm:items-center space-x-2.5 sm:space-x-4 min-w-0 flex-1">
         {/* Position number or Equalizer */}
-        <div className="w-6 sm:w-8 flex items-center justify-center shrink-0">
+        <div className="hidden sm:flex w-7 items-center justify-center shrink-0">
           {isTrackPlaying ? (
             <div className="flex items-end justify-center space-x-0.5 h-4">
               <span className="w-1 h-full bg-red-500 rounded-full animate-soundwave-1" />
@@ -146,7 +148,7 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
             </div>
           ) : (
             <>
-              <span className="text-xs font-mono font-semibold text-[#8E95A5] group-hover:hidden">
+              <span className="text-xs font-mono font-semibold text-zinc-500 group-hover:hidden">
                 {index + 1}
               </span>
               <Play className="w-4 h-4 fill-current text-white hidden group-hover:block ml-0.5" />
@@ -155,30 +157,33 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
         </div>
 
         {/* 16:9 Video Thumbnail */}
-        <div className="relative w-28 sm:w-36 aspect-video rounded-xl overflow-hidden shrink-0 bg-[#0D0E15] border border-white/5 shadow-md group-hover:border-red-500/40 transition-colors">
-          {thumbnail ? (
+        <div className="relative w-24 sm:w-36 aspect-video rounded-xl overflow-hidden shrink-0 bg-[#0D0E15] border border-white/10 shadow-md group-hover:border-red-500/40 transition-colors">
+          {thumbnail && !thumbFailed ? (
             <img
               src={thumbnail}
               alt=""
               loading="lazy"
               decoding="async"
+              onError={() => setThumbFailed(true)}
               className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-lg bg-[#12141C] text-[#8E95A5]">
-              🎵
+            <div
+              className={`w-full h-full bg-gradient-to-br ${palette.gradient} flex items-center justify-center`}
+            >
+              <span className="font-display font-bold text-xs text-white/90">{initials}</span>
             </div>
           )}
 
           {/* Duration badge */}
           {duration && (
-            <span className="absolute right-1.5 bottom-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono font-bold text-white shadow-sm">
+            <span className="absolute right-1 bottom-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono font-bold text-white shadow-sm">
               {duration}
             </span>
           )}
 
           {/* YouTube brand corner indicator */}
-          <div className="absolute left-1.5 top-1 opacity-80 group-hover:opacity-100">
+          <div className="absolute left-1 top-1 opacity-85">
             <YouTubeIcon className="w-3.5 h-3.5 drop-shadow" />
           </div>
         </div>
@@ -186,8 +191,8 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
         {/* Video Meta Info */}
         <div className="min-w-0 flex-1 space-y-1">
           <h3
-            className={`text-xs sm:text-sm font-bold line-clamp-1 sm:line-clamp-2 transition-colors ${
-              isCurrent ? 'text-red-400' : 'text-[#F3F4F6] group-hover:text-white'
+            className={`text-xs sm:text-sm font-bold line-clamp-2 leading-snug transition-colors ${
+              isCurrent ? 'text-red-400' : 'text-[#F5F5F0] group-hover:text-white'
             }`}
             title={videoTitle}
           >
@@ -195,27 +200,23 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
           </h3>
 
           {/* Channel & Spotify sub-info */}
-          <div className="flex items-center space-x-2 text-[11px] text-[#8E95A5] truncate flex-wrap">
-            <span className="font-semibold text-[#B2B9C8] flex items-center space-x-1">
-              <span>{channel}</span>
-            </span>
-
-            <span>•</span>
-
-            <span className="text-[#8E95A5] truncate">
+          <div className="flex items-center gap-x-1.5 text-[11px] text-zinc-400 min-w-0">
+            <span className="font-semibold text-zinc-300 truncate">{channel}</span>
+            <span className="hidden sm:inline shrink-0">•</span>
+            <span className="hidden sm:inline text-zinc-500 truncate">
               Spotify: {track.artist} — {track.title}
             </span>
           </div>
 
-          {/* Links & Badges */}
-          <div className="flex items-center space-x-2 pt-0.5">
+          {/* Links & Badges (Desktop inline, Mobile wraps cleanly) */}
+          <div className="hidden sm:flex items-center flex-wrap gap-1.5 pt-0.5">
             {youtubeWatchUrl ? (
               <a
                 href={youtubeWatchUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center space-x-1 text-[10px] font-semibold text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-2 py-0.5 rounded border border-red-500/25 transition-colors"
+                className="inline-flex items-center space-x-1 text-[10px] font-semibold text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-2 py-0.5 rounded border border-red-500/25 transition-colors whitespace-nowrap"
                 title="Открыть видео на YouTube"
               >
                 <YouTubeIcon className="w-3 h-3" />
@@ -232,7 +233,7 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
             )}
 
             {track.isFavorite && (
-              <span className="text-[10px] text-pink-400 bg-pink-500/10 px-1.5 py-0.5 rounded">
+              <span className="text-[10px] text-pink-400 bg-pink-500/10 px-1.5 py-0.5 rounded whitespace-nowrap">
                 ★ Избранное
               </span>
             )}
@@ -240,66 +241,86 @@ const YouTubeTrackRow = memo(function YouTubeTrackRow({
         </div>
       </div>
 
-      {/* Right Side Actions */}
-      <div className="flex items-center space-x-1 sm:space-x-2 shrink-0 ml-2">
-        {/* Play Button */}
-        <button
-          onClick={handlePlayBtn}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-            isTrackPlaying
-              ? 'bg-red-600 text-white'
-              : 'bg-[#212433] hover:bg-red-600 text-red-400 hover:text-white'
-          }`}
-          title={isTrackPlaying ? 'Пауза' : 'Слушать'}
-        >
-          {isTrackPlaying ? (
-            <Pause className="w-4 h-4 fill-current" />
-          ) : (
-            <Play className="w-4 h-4 ml-0.5 fill-current" />
+      {/* Bottom (mobile) / Right (desktop) Actions */}
+      <div className="flex items-center justify-between sm:justify-end gap-1 sm:gap-1.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/[0.06] shrink-0">
+        {/* Mobile left badge/link */}
+        <div className="flex sm:hidden items-center gap-1.5 min-w-0">
+          <span className="text-[11px] font-mono text-zinc-500 shrink-0">#{index + 1}</span>
+          {youtubeWatchUrl && (
+            <a
+              href={youtubeWatchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center space-x-1 text-[10px] font-semibold text-red-400 bg-red-500/10 px-2 py-1 rounded-lg border border-red-500/25 whitespace-nowrap"
+            >
+              <YouTubeIcon className="w-3 h-3" />
+              <span>YouTube</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
           )}
-        </button>
+        </div>
 
-        {/* Copy Link */}
-        {videoId && (
+        <div className="flex items-center space-x-1 shrink-0">
+          {/* Play Button */}
           <button
-            onClick={handleCopyBtn}
-            className="p-2 rounded-lg text-[#8E95A5] hover:text-white hover:bg-[#212433] transition-colors cursor-pointer"
-            title="Скопировать ссылку на YouTube"
+            onClick={handlePlayBtn}
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              isTrackPlaying
+                ? 'bg-red-600 text-white'
+                : 'bg-white/[0.07] hover:bg-red-600 text-red-400 hover:text-white'
+            }`}
+            title={isTrackPlaying ? 'Пауза' : 'Слушать'}
           >
-            <Copy className="w-4 h-4" />
+            {isTrackPlaying ? (
+              <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 fill-current" />
+            )}
           </button>
-        )}
 
-        {/* Match / Version Resolver */}
-        <button
-          onClick={handlePickerBtn}
-          className="p-2 rounded-lg text-[#8E95A5] hover:text-[#00E5FF] hover:bg-[#212433] transition-colors cursor-pointer"
-          title="Выбрать другую версию / привязать YouTube"
-        >
-          <SlidersHorizontal className="w-4 h-4" />
-        </button>
+          {/* Copy Link */}
+          {videoId && (
+            <button
+              onClick={handleCopyBtn}
+              className="p-1.5 sm:p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              title="Скопировать ссылку на YouTube"
+            >
+              <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+          )}
 
-        {/* Add to Playlist */}
-        <button
-          onClick={handleAddToPlaylistBtn}
-          className="p-2 rounded-lg text-[#8E95A5] hover:text-white hover:bg-[#212433] transition-colors cursor-pointer"
-          title="Добавить в плейлист"
-        >
-          <FolderPlus className="w-4 h-4" />
-        </button>
+          {/* Match / Version Resolver */}
+          <button
+            onClick={handlePickerBtn}
+            className="p-1.5 sm:p-2 rounded-lg text-zinc-400 hover:text-[#E8FF47] hover:bg-white/[0.07] transition-colors cursor-pointer"
+            title="Выбрать другую версию / привязать YouTube"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
 
-        {/* Favorite */}
-        <button
-          onClick={handleFavoriteBtn}
-          className={`p-2 rounded-lg transition-colors cursor-pointer ${
-            track.isFavorite
-              ? 'text-pink-500 hover:text-pink-400'
-              : 'text-[#8E95A5] hover:text-pink-500 hover:bg-[#212433]'
-          }`}
-          title="В избранное"
-        >
-          <Heart className={`w-4 h-4 ${track.isFavorite ? 'fill-current' : ''}`} />
-        </button>
+          {/* Add to Playlist */}
+          <button
+            onClick={handleAddToPlaylistBtn}
+            className="hidden sm:inline-flex p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+            title="Добавить в плейлист"
+          >
+            <FolderPlus className="w-4 h-4" />
+          </button>
+
+          {/* Favorite */}
+          <button
+            onClick={handleFavoriteBtn}
+            className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer ${
+              track.isFavorite
+                ? 'text-pink-500 hover:text-pink-400'
+                : 'text-zinc-400 hover:text-pink-500 hover:bg-white/[0.07]'
+            }`}
+            title="В избранное"
+          >
+            <Heart className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${track.isFavorite ? 'fill-current' : ''}`} />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -589,11 +610,12 @@ export const YouTubePlaylistView: React.FC<YouTubePlaylistViewProps> = ({
 
   // Top lead video for hero artwork
   const leadTrack = linkedTracks[0];
-  const leadThumbnail =
-    leadTrack?.pinnedThumbnail ||
-    (leadTrack?.pinnedVideoId
-      ? `https://i.ytimg.com/vi/${leadTrack.pinnedVideoId}/hqdefault.jpg`
-      : undefined);
+  const leadThumbnail = getTrackArtworkUrl(leadTrack, 'hq') || undefined;
+  const [leadImgFailed, setLeadImgFailed] = useState(false);
+
+  React.useEffect(() => {
+    setLeadImgFailed(false);
+  }, [leadThumbnail]);
 
   // Video IDs memoized for API modal
   const apiVideoIds = useMemo(() => {
@@ -651,17 +673,18 @@ export const YouTubePlaylistView: React.FC<YouTubePlaylistViewProps> = ({
 
         <div className="relative flex flex-col md:flex-row items-start md:items-center gap-6">
           {/* YouTube-styled Playlist Artwork Stack */}
-          <div className="relative group shrink-0 w-44 sm:w-56 aspect-video sm:aspect-video rounded-2xl overflow-hidden shadow-2xl border border-white/10 bg-[#0D0E15]">
-            {leadThumbnail ? (
+          <div className="relative group shrink-0 w-full sm:w-56 aspect-video rounded-2xl overflow-hidden shadow-2xl border border-white/10 bg-[#0D0E15]">
+            {leadThumbnail && !leadImgFailed ? (
               <img
                 src={leadThumbnail}
                 alt="Playlist cover"
                 loading="eager"
                 decoding="async"
+                onError={() => setLeadImgFailed(true)}
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-tr from-red-950 to-[#161822] text-red-500">
+              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-tr from-red-950 via-[#1A131A] to-[#111115] text-red-500">
                 <YouTubeIcon className="w-12 h-12" />
               </div>
             )}
@@ -673,20 +696,20 @@ export const YouTubePlaylistView: React.FC<YouTubePlaylistViewProps> = ({
                 <span>ПЛЕЙЛИСТ</span>
               </div>
 
-              <div className="flex items-center justify-between text-white text-xs font-semibold">
-                <span className="font-mono bg-black/70 px-2 py-0.5 rounded-md">
+              <div className="flex items-center justify-between gap-2 text-white text-xs font-semibold">
+                <span className="font-mono bg-black/70 px-2 py-0.5 rounded-md whitespace-nowrap">
                   {linkedTracks.length} видео
                 </span>
-                <span className="font-mono text-[11px] text-[#B2B9C8]">
+                <span className="font-mono text-[11px] text-[#B2B9C8] whitespace-nowrap">
                   {formatTotalDuration(totalDurationSeconds)}
                 </span>
               </div>
             </div>
 
-            {/* Play hover button */}
+            {/* Play button (visible on touch, animated on desktop hover) */}
             <button
               onClick={() => handlePlayAll(false)}
-              className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-red-600/90 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all scale-90 group-hover:scale-100 shadow-xl cursor-pointer"
+              className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-red-600/90 text-white flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all sm:scale-90 sm:group-hover:scale-100 shadow-xl cursor-pointer"
               title="Воспроизвести всё"
             >
               <Play className="w-6 h-6 fill-current ml-0.5" />

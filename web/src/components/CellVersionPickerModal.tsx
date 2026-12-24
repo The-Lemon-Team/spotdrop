@@ -4,6 +4,7 @@ import type { TrackCell, YouTubeCandidate } from '../types';
 import { pinYouTubeMatch, unpinYouTubeMatch } from '../db/banditaDb';
 import { usePlayer } from '../player/playerContext';
 import { apiFetch } from '../auth/authManager';
+import { getVideoThumbnailUrl, proxyThumbnailUrl } from '../utils/coverArt';
 
 interface CellVersionPickerModalProps {
   track: TrackCell | null;
@@ -19,11 +20,22 @@ export const CellVersionPickerModal: React.FC<CellVersionPickerModalProps> = Rea
     const [candidates, setCandidates] = useState<YouTubeCandidate[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [searchError, setSearchError] = useState<string | null>(null);
+    const [failedThumbs, setFailedThumbs] = useState<Set<string>>(() => new Set());
+
+    useEffect(() => {
+      if (!isOpen) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') onClose();
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }, [isOpen, onClose]);
 
     useEffect(() => {
       if (isOpen && track) {
         const initialQuery = `${track.artist} ${track.title} audio`;
         setQuery(initialQuery);
+        setFailedThumbs(new Set());
         fetchRealCandidates(initialQuery);
       }
     }, [isOpen, track?.id]);
@@ -160,11 +172,28 @@ export const CellVersionPickerModal: React.FC<CellVersionPickerModalProps> = Rea
                     }`}
                   >
                     <div className="flex items-center space-x-3 min-w-0 flex-1">
-                      <img
-                        src={cand.thumbnailUrl}
-                        alt=""
-                        className="w-16 h-11 object-cover rounded-lg shrink-0 border border-[#2B2F42]"
-                      />
+                      <div className="w-16 h-11 rounded-lg shrink-0 border border-[#2B2F42] bg-[#0D0E15] overflow-hidden flex items-center justify-center">
+                        {!failedThumbs.has(cand.videoId) ? (
+                          <img
+                            src={
+                              proxyThumbnailUrl(cand.thumbnailUrl, 'mq') ||
+                              getVideoThumbnailUrl(cand.videoId, 'mq') ||
+                              ''
+                            }
+                            alt=""
+                            className="w-full h-full object-cover"
+                            onError={() =>
+                              setFailedThumbs((prev) => {
+                                const next = new Set(prev);
+                                next.add(cand.videoId);
+                                return next;
+                              })
+                            }
+                          />
+                        ) : (
+                          <span className="text-xs text-zinc-500">🎵</span>
+                        )}
+                      </div>
                       <div className="min-w-0 flex-1">
                         <h4 className="text-xs font-semibold text-[#F3F4F6] truncate leading-snug">
                           {cand.title}

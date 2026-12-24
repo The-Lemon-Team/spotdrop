@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import { usePlayer, usePlayerTime, parseDurationText } from '../player/playerContext';
 import type { TrackCell } from '../types';
+import { TrackCoverArt } from './VinylDisc';
+import { getTrackArtworkUrl, proxyThumbnailUrl } from '../utils/coverArt';
 
 interface PlaylistDrawerProps {
   isOpen: boolean;
@@ -208,37 +210,38 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
           </div>
 
           {/* Drawer Header */}
-          <div className="px-4 sm:px-6 py-2.5 border-b border-[#2B2F42]/80 flex items-center justify-between shrink-0">
+          <div className="px-3.5 sm:px-6 py-2.5 border-b border-[#2B2F42]/80 flex items-center justify-between gap-2 shrink-0">
             {/* Title & Stats */}
-            <div className="flex items-center space-x-3 min-w-0">
+            <div className="flex items-center space-x-2 sm:space-x-3 min-w-0 flex-1 overflow-hidden">
               <button
                 onClick={onClose}
-                className="p-1.5 -ml-1 text-[#8E95A5] hover:text-[#00E5FF] hover:bg-[#212433] rounded-xl transition-all cursor-pointer"
+                className="p-1.5 -ml-1 text-[#8E95A5] hover:text-[#E8FF47] hover:bg-[#212433] rounded-xl transition-all cursor-pointer shrink-0"
                 title="Свернуть плейлист"
               >
                 <ChevronDown className="w-5 h-5" />
               </button>
 
-              <div className="min-w-0">
-                <div className="flex items-center space-x-2">
-                  <h3 className="text-base sm:text-lg font-bold text-[#F3F4F6] truncate flex items-center space-x-2">
-                    <ListMusic className="w-4 h-4 text-[#00E5FF] shrink-0" />
-                    <span>Очередь воспроизведения</span>
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <div className="flex items-center space-x-1.5 sm:space-x-2 min-w-0">
+                  <ListMusic className="w-4 h-4 text-[#E8FF47] shrink-0" />
+                  <h3 className="text-sm sm:text-lg font-bold text-[#F3F4F6] truncate">
+                    <span className="sm:hidden">Очередь</span>
+                    <span className="hidden sm:inline">Очередь воспроизведения</span>
                   </h3>
                   {isShuffle && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#00E5FF]/15 text-[#00E5FF] border border-[#00E5FF]/30 hidden sm:inline-flex">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#E8FF47]/15 text-[#E8FF47] border border-[#E8FF47]/30 hidden sm:inline-flex shrink-0">
                       Shuffle
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-[#8E95A5] truncate">
+                <p className="text-[11px] sm:text-xs text-[#8E95A5] truncate">
                   <span>{queue.length} треков</span>
                   <span className="mx-1.5">•</span>
                   <span>{totalQueueDurationText}</span>
                   {queueIndex >= 0 && queueIndex < queue.length && (
                     <>
                       <span className="mx-1.5 hidden sm:inline">•</span>
-                      <span className="text-[#00E5FF] hidden sm:inline">
+                      <span className="text-[#E8FF47] hidden sm:inline">
                         Играет #{queueIndex + 1}
                       </span>
                     </>
@@ -377,63 +380,67 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
 
                 <div
                   ref={activeTrackRef}
-                  className="p-3.5 rounded-2xl bg-gradient-to-r from-[#171B2B] via-[#1A1F33] to-[#141624] border border-[#00E5FF]/50 shadow-[0_4px_24px_rgba(0,229,255,0.12)] flex items-center justify-between space-x-3 group"
+                  className="p-3 sm:p-3.5 rounded-2xl bg-gradient-to-r from-[#171B2B] via-[#1A1F33] to-[#141624] border border-[#E8FF47]/40 shadow-[0_4px_24px_rgba(232,255,71,0.08)] flex items-center justify-between gap-2.5 sm:gap-3 group"
                 >
-                  <div className="flex items-center space-x-3.5 min-w-0 flex-1">
+                  <div className="flex items-center space-x-3 min-w-0 flex-1">
                     {/* Artwork with live equalizer animation */}
-                    <div className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-[#00E5FF]/40 bg-[#0D0E15]">
-                      {activeCandidate?.thumbnailUrl ? (
-                        <img
-                          src={activeCandidate.thumbnailUrl}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xl">
-                          🎵
-                        </div>
-                      )}
+                    <div className="relative shrink-0">
+                      <TrackCoverArt
+                        artworkUrl={
+                          proxyThumbnailUrl(activeCandidate?.thumbnailUrl) ||
+                          getTrackArtworkUrl(currentTrack)
+                        }
+                        title={currentTrack.title}
+                        artist={currentTrack.artist}
+                        sizeClass="w-12 h-12 sm:w-14 sm:h-14"
+                        roundedClass="rounded-xl"
+                        isPlaying={isPlaying}
+                      />
 
                       {/* Animated Soundwave Equalizer overlay */}
                       {isPlaying && (
-                        <div className="absolute inset-0 bg-black/45 flex items-end justify-center pb-2.5 space-x-1">
-                          <div className="w-1 bg-[#00E5FF] rounded-full animate-soundwave-1" />
-                          <div className="w-1 bg-[#00E5FF] rounded-full animate-soundwave-2" />
-                          <div className="w-1 bg-[#00E5FF] rounded-full animate-soundwave-3" />
-                          <div className="w-1 bg-[#00E5FF] rounded-full animate-soundwave-4" />
+                        <div className="absolute inset-0 z-20 rounded-xl bg-black/45 flex items-end justify-center pb-2 space-x-1 pointer-events-none">
+                          <div className="w-1 h-4 bg-[#E8FF47] rounded-full animate-soundwave-1" />
+                          <div className="w-1 h-4 bg-[#E8FF47] rounded-full animate-soundwave-2" />
+                          <div className="w-1 h-4 bg-[#E8FF47] rounded-full animate-soundwave-3" />
+                          <div className="w-1 h-4 bg-[#E8FF47] rounded-full animate-soundwave-4" />
                         </div>
                       )}
                     </div>
 
                     {/* Metadata */}
                     <div className="min-w-0 flex-1">
-                      <h4 className="text-sm font-bold text-[#00E5FF] truncate">
+                      <h4 className="text-xs sm:text-sm font-bold text-[#E8FF47] truncate">
                         {currentTrack.title}
                       </h4>
-                      <p className="text-xs text-[#F3F4F6] truncate mt-0.5">
+                      <p className="text-[11px] sm:text-xs text-[#F3F4F6] truncate mt-0.5">
                         {currentTrack.artist}
-                        <span className="text-[#8E95A5] mx-1.5">•</span>
-                        <span className="text-[#B2B9C8]">{currentTrack.album}</span>
+                        {currentTrack.album && (
+                          <span className="hidden sm:inline text-[#B2B9C8]">
+                            <span className="text-[#8E95A5] mx-1.5">•</span>
+                            {currentTrack.album}
+                          </span>
+                        )}
                       </p>
 
-                      <div className="flex items-center space-x-2 mt-1">
+                      <div className="flex items-center space-x-1.5 mt-1 overflow-hidden">
                         {currentTrack.pinnedVideoId ? (
-                          <span className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#00E5FF] bg-[#00E5FF]/10 px-1.5 py-0.5 rounded border border-[#00E5FF]/20">
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-semibold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/25 shrink-0">
                             <Pin className="w-2.5 h-2.5 fill-current" />
                             <span>Pinned</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center space-x-1 text-[10px] font-medium text-[#8E95A5] bg-[#212433] px-1.5 py-0.5 rounded">
+                          <span className="inline-flex items-center space-x-1 text-[10px] font-medium text-[#8E95A5] bg-[#212433] px-1.5 py-0.5 rounded shrink-0">
                             <span>Auto Match</span>
                           </span>
                         )}
                         {currentTrack.tags
                           .filter((t) => t !== '#all')
-                          .slice(0, 2)
+                          .slice(0, 1)
                           .map((tag) => (
                             <span
                               key={tag}
-                              className="text-[10px] text-[#FF2E93] bg-[#FF2E93]/10 px-1.5 py-0.5 rounded border border-[#FF2E93]/20"
+                              className="hidden sm:inline-block text-[10px] text-rose-300 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20 truncate"
                             >
                               {tag}
                             </span>
@@ -443,12 +450,12 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                   </div>
 
                   {/* Controls on Now Playing card */}
-                  <div className="flex items-center space-x-1.5 shrink-0">
+                  <div className="flex items-center space-x-1 shrink-0">
                     <button
                       onClick={() => onToggleFavorite(currentTrack.id)}
-                      className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                      className={`p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${
                         currentTrack.isFavorite
-                          ? 'text-[#FF2E93] hover:text-[#FF2E93]/80'
+                          ? 'text-rose-400 hover:text-rose-300'
                           : 'text-[#8E95A5] hover:text-[#F3F4F6]'
                       }`}
                       title={
@@ -459,14 +466,14 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                     >
                       <Heart
                         className={`w-4 h-4 ${
-                          currentTrack.isFavorite ? 'fill-[#FF2E93]' : ''
+                          currentTrack.isFavorite ? 'fill-rose-400' : ''
                         }`}
                       />
                     </button>
 
                     <button
                       onClick={() => onOpenPicker(currentTrack)}
-                      className="p-2 rounded-xl text-[#00E5FF] hover:bg-[#00E5FF]/15 border border-[#00E5FF]/30 transition-all cursor-pointer"
+                      className="hidden sm:inline-flex p-2 rounded-xl text-[#E8FF47] hover:bg-[#E8FF47]/15 border border-[#E8FF47]/30 transition-all cursor-pointer"
                       title="Выбрать версию YouTube"
                     >
                       <Sliders className="w-4 h-4" />
@@ -474,7 +481,7 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
 
                     <button
                       onClick={togglePlayPause}
-                      className="w-10 h-10 rounded-full bg-[#00E5FF] hover:bg-[#00E5FF]/90 text-[#0D0E15] flex items-center justify-center shadow-md shadow-[#00E5FF]/30 transition-transform active:scale-95 cursor-pointer ml-1"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] flex items-center justify-center shadow-md shadow-[#E8FF47]/25 transition-transform active:scale-95 cursor-pointer ml-0.5"
                       title={isPlaying ? 'Пауза' : 'Воспроизведение'}
                     >
                       {isPlaying ? (
@@ -490,16 +497,16 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
 
             {/* Section 2: "ДАЛЕЕ В ОЧЕРЕДИ" / Track List */}
             <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#8E95A5] uppercase tracking-wider">
-                <span>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#8E95A5] uppercase tracking-wider">
+                <span className="truncate">
                   {activeTab === 'upcoming'
-                    ? `Далее в очереди (${displayedItems.length})`
+                    ? `Далее (${displayedItems.length})`
                     : activeTab === 'favorites'
-                    ? `Избранные треки в очереди (${displayedItems.length})`
-                    : `Все треки в очереди (${displayedItems.length})`}
+                    ? `Избранные (${displayedItems.length})`
+                    : `Треки в очереди (${displayedItems.length})`}
                 </span>
                 {activeTab === 'all' && (
-                  <span className="text-[11px] text-[#8E95A5] lowercase font-normal">
+                  <span className="hidden sm:inline text-[11px] text-[#8E95A5] lowercase font-normal shrink-0">
                     нажмите на трек для перехода
                   </span>
                 )}
@@ -540,55 +547,49 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                         }`}
                       >
                         {/* Left: Index / Play Icon & Track Details */}
-                        <div className="flex items-center space-x-3 min-w-0 flex-1">
-                          {/* Number or Equalizer / Play icon */}
-                          <div className="w-7 text-center shrink-0 flex items-center justify-center">
+                        <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1">
+                          {/* Number or Equalizer */}
+                          <div className="w-6 sm:w-7 text-center shrink-0 flex items-center justify-center">
                             {isCurrent && isPlaying ? (
                               <div className="flex items-end justify-center space-x-0.5 h-3.5">
-                                <div className="w-0.5 bg-[#00E5FF] rounded-full animate-soundwave-1" />
-                                <div className="w-0.5 bg-[#00E5FF] rounded-full animate-soundwave-2" />
-                                <div className="w-0.5 bg-[#00E5FF] rounded-full animate-soundwave-3" />
+                                <div className="w-0.5 h-full bg-[#E8FF47] rounded-full animate-soundwave-1" />
+                                <div className="w-0.5 h-full bg-[#E8FF47] rounded-full animate-soundwave-2" />
+                                <div className="w-0.5 h-full bg-[#E8FF47] rounded-full animate-soundwave-3" />
                               </div>
                             ) : (
                               <>
                                 <span
-                                  className={`text-xs font-mono font-semibold group-hover:hidden ${
-                                    isCurrent ? 'text-[#00E5FF]' : 'text-[#8E95A5]'
+                                  className={`text-xs font-mono font-semibold sm:group-hover:hidden ${
+                                    isCurrent ? 'text-[#E8FF47]' : 'text-[#8E95A5]'
                                   }`}
                                 >
                                   {originalIndex + 1}
                                 </span>
                                 <Play
-                                  className={`w-3.5 h-3.5 hidden group-hover:block fill-current ${
-                                    isCurrent ? 'text-[#00E5FF]' : 'text-[#F3F4F6]'
+                                  className={`w-3.5 h-3.5 hidden sm:group-hover:block fill-current ${
+                                    isCurrent ? 'text-[#E8FF47]' : 'text-[#F3F4F6]'
                                   }`}
                                 />
                               </>
                             )}
                           </div>
 
-                          {/* Compact Thumbnail */}
-                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-[#0D0E15] border border-[#2B2F42]/80">
-                            {track.pinnedThumbnail ? (
-                              <img
-                                src={track.pinnedThumbnail}
-                                alt=""
-                                className="w-full h-full object-cover"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-xs text-[#8E95A5]">
-                                🎵
-                              </div>
-                            )}
-                          </div>
+                          {/* Compact Thumbnail with proxied URL + fallback */}
+                          <TrackCoverArt
+                            artworkUrl={getTrackArtworkUrl(track, 'mq')}
+                            title={track.title}
+                            artist={track.artist}
+                            sizeClass="w-10 h-10"
+                            roundedClass="rounded-lg"
+                            isPlaying={isCurrent && isPlaying}
+                          />
 
                           {/* Track Title & Artist */}
                           <div className="min-w-0 flex-1">
                             <h5
                               className={`text-xs sm:text-sm font-semibold truncate ${
                                 isCurrent
-                                  ? 'text-[#00E5FF]'
+                                  ? 'text-[#E8FF47]'
                                   : 'text-[#F3F4F6] group-hover:text-white'
                               }`}
                             >
@@ -597,17 +598,17 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                             <p className="text-[11px] text-[#B2B9C8] truncate">
                               {track.artist}
                               {track.album && (
-                                <>
+                                <span className="hidden sm:inline">
                                   <span className="text-[#8E95A5] mx-1">•</span>
                                   <span className="text-[#8E95A5]">{track.album}</span>
-                                </>
+                                </span>
                               )}
                             </p>
                           </div>
                         </div>
 
-                        {/* Right: Duration & Hover Actions */}
-                        <div className="flex items-center space-x-1.5 ml-2 shrink-0">
+                        {/* Right: Duration & Actions */}
+                        <div className="flex items-center space-x-1 ml-2 shrink-0">
                           {/* Duration */}
                           {track.pinnedDuration && (
                             <span className="text-xs font-mono text-[#8E95A5] mr-1 hidden sm:inline">
@@ -622,7 +623,7 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                                 e.stopPropagation();
                                 onAddToPlaylist(track);
                               }}
-                              className="p-1.5 rounded-lg text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#00E5FF] hover:bg-[#212433] transition-all cursor-pointer"
+                              className="hidden sm:inline-flex p-1.5 rounded-lg text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#E8FF47] hover:bg-[#212433] transition-all cursor-pointer"
                               title="Добавить в плейлист"
                             >
                               <FolderPlus className="w-3.5 h-3.5" />
@@ -637,8 +638,8 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                             }}
                             className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                               track.isFavorite
-                                ? 'text-[#FF2E93] hover:text-[#FF2E93]/80'
-                                : 'text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#F3F4F6]'
+                                ? 'text-rose-400 hover:text-rose-300'
+                                : 'text-[#8E95A5] sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#F3F4F6]'
                             }`}
                             title={
                               track.isFavorite
@@ -648,7 +649,7 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                           >
                             <Heart
                               className={`w-3.5 h-3.5 ${
-                                track.isFavorite ? 'fill-[#FF2E93]' : ''
+                                track.isFavorite ? 'fill-rose-400' : ''
                               }`}
                             />
                           </button>
@@ -659,10 +660,10 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                               e.stopPropagation();
                               onOpenPicker(track);
                             }}
-                            className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                            className={`hidden sm:inline-flex p-1.5 rounded-lg transition-all cursor-pointer ${
                               track.pinnedVideoId
-                                ? 'text-[#00E5FF] bg-[#00E5FF]/10 hover:bg-[#00E5FF]/20'
-                                : 'text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#00E5FF] hover:bg-[#212433]'
+                                ? 'text-amber-300 bg-amber-500/10 hover:bg-amber-500/20'
+                                : 'text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#E8FF47] hover:bg-[#212433]'
                             }`}
                             title="Выбрать версию YouTube"
                           >
@@ -675,7 +676,7 @@ export const PlaylistDrawer = memo<PlaylistDrawerProps>(function PlaylistDrawer(
                               e.stopPropagation();
                               removeFromQueue(originalIndex);
                             }}
-                            className="p-1.5 rounded-lg text-[#8E95A5] opacity-0 group-hover:opacity-100 hover:text-[#FF2E93] hover:bg-[#FF2E93]/10 transition-all cursor-pointer"
+                            className="p-1.5 rounded-lg text-[#8E95A5] sm:opacity-0 sm:group-hover:opacity-100 hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
                             title="Удалить из очереди"
                           >
                             <X className="w-3.5 h-3.5" />

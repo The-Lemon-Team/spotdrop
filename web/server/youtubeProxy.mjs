@@ -15,9 +15,27 @@ export const ytDlpPath =
   process.env.YT_DLP_PATH ||
   (fs.existsSync(localExe) ? localExe : fs.existsSync(localUnix) ? localUnix : 'yt-dlp');
 
-export const DEFAULT_HTTP_PROXY = process.env.HTTP_PROXY || 'http://127.0.0.1:10809';
+export const PRIMARY_HTTP_PROXY = 'http://127.0.0.1:10809';
+export const DEFAULT_HTTP_PROXY = process.env.SPOTDROP_PROXY || process.env.HTTP_PROXY || PRIMARY_HTTP_PROXY;
 export const DEFAULT_SOCKS_PROXY = process.env.SOCKS_PROXY || 'socks5://127.0.0.1:10808';
 export const DEFAULT_BACKUP_PROXY = process.env.BACKUP_PROXY || 'http://127.0.0.1:20808';
+
+function getCookiesFilePath() {
+  const configured = process.env.YT_DLP_COOKIES;
+  if (configured && fs.existsSync(configured)) return configured;
+  const localCookies = path.resolve(__dirname, '../../data/cookies.txt');
+  if (fs.existsSync(localCookies)) return localCookies;
+  return null;
+}
+
+function buildProxyList(proxyUrl) {
+  return [
+    resolveProxyUrl(PRIMARY_HTTP_PROXY),
+    resolveProxyUrl(DEFAULT_SOCKS_PROXY),
+    resolveProxyUrl(proxyUrl),
+    resolveProxyUrl(DEFAULT_BACKUP_PROXY),
+  ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
+}
 
 export function resolveProxyUrl(proxyUrl) {
   if (!proxyUrl || typeof proxyUrl !== 'string') return proxyUrl;
@@ -136,11 +154,7 @@ export async function searchYouTube(query, proxyUrl = DEFAULT_HTTP_PROXY, limit 
       req.end();
     });
 
-  const proxiesToTry = [
-    targetProxy,
-    resolveProxyUrl(DEFAULT_SOCKS_PROXY),
-    resolveProxyUrl(DEFAULT_BACKUP_PROXY),
-  ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
+  const proxiesToTry = buildProxyList(targetProxy);
 
   let candidates = [];
   let lastErr = null;
@@ -204,19 +218,16 @@ export async function searchYouTube(query, proxyUrl = DEFAULT_HTTP_PROXY, limit 
 export async function resolveStreamUrl(videoId, proxyUrl = DEFAULT_HTTP_PROXY) {
   const cached = streamCache.get(videoId);
   if (cached && cached.expires > Date.now()) {
-    return cached.url;
+    return { url: cached.url, proxy: cached.proxy };
   }
 
   const targetProxy = resolveProxyUrl(proxyUrl);
-  const proxiesToTry = [
-    targetProxy,
-    resolveProxyUrl(DEFAULT_SOCKS_PROXY),
-    resolveProxyUrl(DEFAULT_BACKUP_PROXY),
-  ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
+  const proxiesToTry = buildProxyList(targetProxy);
+  const cookiesPath = getCookiesFilePath();
 
   const executeOnce = (activeProxy) =>
     new Promise((resolve, reject) => {
-      const proc = spawn(ytDlpPath, [
+      const args = [
         '--proxy',
         activeProxy,
         '--no-playlist',
@@ -226,11 +237,13 @@ export async function resolveStreamUrl(videoId, proxyUrl = DEFAULT_HTTP_PROXY) {
         '10',
         '--js-runtimes',
         'node',
-        '-g',
-        '-f',
-        'ba/b',
-        `https://www.youtube.com/watch?v=${videoId}`,
-      ]);
+      ];
+      if (cookiesPath) {
+        args.push('--cookies', cookiesPath);
+      }
+      args.push('-g', '-f', 'ba/b', `https://www.youtube.com/watch?v=${videoId}`);
+
+      const proc = spawn(ytDlpPath, args);
 
       let stdout = '';
       let stderr = '';
@@ -260,9 +273,10 @@ export async function resolveStreamUrl(videoId, proxyUrl = DEFAULT_HTTP_PROXY) {
       const url = await executeOnce(active);
       streamCache.set(videoId, {
         url,
+        proxy: active,
         expires: Date.now() + 1000 * 60 * 90, // cache for 1.5h
       });
-      return url;
+      return { url, proxy: active };
     } catch (err) {
       lastErr = err;
       if (i < proxiesToTry.length - 1) {
@@ -280,8 +294,8 @@ export async function resolveStreamUrl(videoId, proxyUrl = DEFAULT_HTTP_PROXY) {
  */
 export async function proxyAudioStream(req, res, videoId, proxyUrl = DEFAULT_HTTP_PROXY, retryCount = 0) {
   try {
-    const streamUrl = await resolveStreamUrl(videoId, proxyUrl);
-    const agent = createProxyAgent(proxyUrl);
+    const { url: streamUrl, proxy: resolvedProxy } = await resolveStreamUrl(videoId, proxyUrl);
+    const agent = createProxyAgent(resolvedProxy || proxyUrl);
 
     const headers = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
@@ -377,6 +391,7 @@ export async function proxyAudioStream(req, res, videoId, proxyUrl = DEFAULT_HTT
 
     requestStream(streamUrl, 0);
   } catch (err) {
+    console.error(`[proxyAudioStream] Failed for ${videoId}:`, err.message);
     if (!res.headersSent) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message }));
