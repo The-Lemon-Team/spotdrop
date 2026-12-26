@@ -5,17 +5,19 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  searchYouTube,
-  proxyAudioStream,
-  DEFAULT_HTTP_PROXY,
-  DEFAULT_SOCKS_PROXY,
-} from './youtubeProxy.mjs';
-import {
   PORT,
   HOST,
   getTailscaleIp,
   getLanIp,
 } from './authConfig.mjs';
+import {
+  searchYouTube,
+  proxyAudioStream,
+  resolveStreamUrl,
+  DEFAULT_HTTP_PROXY,
+  DEFAULT_SOCKS_PROXY,
+} from './youtubeProxy.mjs';
+import { proxyYouTubeThumbnail } from './artworkProxy.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -69,6 +71,49 @@ import {
   serveLocalAudioStream,
   getOfflineCacheStatus,
 } from './offlineAudio.mjs';
+import { fetchLiveCharts } from './chartsService.mjs';
+import { fetchArtistProfile, fetchAlbumTracks } from './artistService.mjs';
+import {
+  getAccountByToken,
+  sanitizeAccount,
+  registerAccount,
+  loginAccount,
+  revokeSession,
+  listPublicAccountHints,
+  getAccountMemory,
+  syncAccountMemory,
+} from './accountService.mjs';
+import {
+  getCalendarTreeSummary,
+  readCalendarMonth,
+  getRadarConfig,
+  updateRadarConfig,
+  refreshGenreCalendar,
+  getCalendarRefreshStatus,
+  startCalendarScheduler,
+  CALENDAR_START_MONTH,
+} from './genreCalendarService.mjs';
+
+function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (err) {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
 
 const server = http.createServer(async (req, res) => {
   const hostHeader = req.headers.host || 'localhost';
@@ -76,7 +121,7 @@ const server = http.createServer(async (req, res) => {
 
   // CORS headers for all API calls
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range, Authorization, X-Access-Token');
 
   if (req.method === 'OPTIONS') {
@@ -145,9 +190,211 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 4.1. Pre-warm YouTube Stream URL in Server Cache (zero-lag track switching!)
+  if (url.pathname === '/api/prewarm') {
+    const videoId = url.searchParams.get('videoId');
+    const proxy = url.searchParams.get('proxy') || DEFAULT_HTTP_PROXY;
+
+    if (!videoId) {
+      return sendJson(res, 400, { error: 'Missing videoId parameter' });
+    }
+
+    const localFile = getLocalAudioFile(videoId);
+    if (localFile) {
+      return sendJson(res, 200, { ready: true, source: 'local' });
+    }
+
+    try {
+      await resolveStreamUrl(videoId, proxy);
+      return sendJson(res, 200, { ready: true, source: 'stream' });
+    } catch (err) {
+      return sendJson(res, 200, { ready: false, error: err.message });
+    }
+  }
+
+  // 4.2. Proxied YouTube Thumbnail API (/api/thumb?videoId=...&q=hq|mq)
+  if (url.pathname === '/api/thumb' && req.method === 'GET') {
+    const videoId = url.searchParams.get('videoId');
+    const quality = url.searchParams.get('q') || 'hq';
+    const proxy = url.searchParams.get('proxy') || DEFAULT_HTTP_PROXY;
+    await proxyYouTubeThumbnail(req, res, videoId, quality, proxy);
+    return;
+  }
+
   // 5. Offline Status API
   if (url.pathname === '/api/offline-status') {
     return sendJson(res, 200, getOfflineCacheStatus());
+  }
+
+  // 5.5. Live Music Charts API (/api/charts?region=us|ru|gb|electronic)
+  if (url.pathname === '/api/charts' && req.method === 'GET') {
+    const region = url.searchParams.get('region') || 'us';
+    try {
+      const data = await fetchLiveCharts(region);
+      return sendJson(res, 200, data);
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Charts unavailable' });
+    }
+  }
+
+  // 5.6. Artist Profile API (/api/artist?name=...)
+  if (url.pathname === '/api/artist' && req.method === 'GET') {
+    const name = url.searchParams.get('name');
+    if (!name || !name.trim()) {
+      return sendJson(res, 400, { error: 'Missing query parameter name' });
+    }
+    try {
+      const data = await fetchArtistProfile(name);
+      return sendJson(res, 200, data);
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Artist profile unavailable' });
+    }
+  }
+
+  // 5.7. Artist Album Tracklist API (/api/artist/album?id=...&provider=deezer|itunes)
+  if (url.pathname === '/api/artist/album' && req.method === 'GET') {
+    const albumId = url.searchParams.get('id');
+    const provider = url.searchParams.get('provider') || 'deezer';
+    if (!albumId) {
+      return sendJson(res, 400, { error: 'Missing query parameter id' });
+    }
+    try {
+      const data = await fetchAlbumTracks(albumId, provider);
+      return sendJson(res, 200, data);
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Album tracks unavailable' });
+    }
+  }
+
+  // 5.8. Local Accounts & Personal Memory Sync API
+  if (url.pathname === '/api/accounts/hints' && req.method === 'GET') {
+    return sendJson(res, 200, { accounts: listPublicAccountHints() });
+  }
+
+  if (url.pathname === '/api/accounts/me' && req.method === 'GET') {
+    const authHeader = req.headers.authorization || '';
+    const acc = getAccountByToken(authHeader);
+    if (!acc) {
+      return sendJson(res, 401, { authenticated: false, account: null });
+    }
+    return sendJson(res, 200, { authenticated: true, account: sanitizeAccount(acc) });
+  }
+
+  if (url.pathname === '/api/accounts/register' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 1024 * 1024);
+      const result = registerAccount(body);
+      if (result.error) {
+        return sendJson(res, 400, { error: result.error });
+      }
+      return sendJson(res, 201, result);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message || 'Registration failed' });
+    }
+  }
+
+  if (url.pathname === '/api/accounts/login' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 1024 * 1024);
+      const result = loginAccount(body);
+      if (result.error) {
+        return sendJson(res, 401, { error: result.error });
+      }
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message || 'Login failed' });
+    }
+  }
+
+  if (url.pathname === '/api/accounts/logout' && req.method === 'POST') {
+    const authHeader = req.headers.authorization || '';
+    revokeSession(authHeader);
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (url.pathname === '/api/accounts/memory' && req.method === 'GET') {
+    const authHeader = req.headers.authorization || '';
+    const acc = getAccountByToken(authHeader);
+    if (!acc) {
+      return sendJson(res, 401, { error: 'Требуется вход в аккаунт' });
+    }
+    return sendJson(res, 200, getAccountMemory(acc.id));
+  }
+
+  if (url.pathname === '/api/accounts/memory/sync' && req.method === 'POST') {
+    const authHeader = req.headers.authorization || '';
+    const acc = getAccountByToken(authHeader);
+    if (!acc) {
+      return sendJson(res, 401, { error: 'Требуется вход в аккаунт' });
+    }
+    try {
+      const body = await readJsonBody(req, 15 * 1024 * 1024);
+      const merged = syncAccountMemory(acc.id, body);
+      return sendJson(res, 200, merged);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message || 'Sync failed' });
+    }
+  }
+
+  // 5.9. Genre Release Calendar & Time-Tree API (Trance, Techno, Deep House)
+  if (url.pathname === '/api/calendar/tree' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, getCalendarTreeSummary());
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Calendar tree unavailable' });
+    }
+  }
+
+  if (url.pathname === '/api/calendar/month' && req.method === 'GET') {
+    const year = url.searchParams.get('year') || String(new Date().getFullYear());
+    const month = url.searchParams.get('month') || String(new Date().getMonth() + 1).padStart(2, '0');
+    try {
+      return sendJson(res, 200, readCalendarMonth(year, month));
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Calendar month unavailable' });
+    }
+  }
+
+  if (url.pathname === '/api/calendar/radar' && req.method === 'GET') {
+    return sendJson(res, 200, getRadarConfig());
+  }
+
+  if (url.pathname === '/api/calendar/radar' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 2 * 1024 * 1024);
+      const updated = updateRadarConfig(body);
+      return sendJson(res, 200, updated);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message || 'Invalid radar payload' });
+    }
+  }
+
+  if (url.pathname === '/api/calendar/status' && req.method === 'GET') {
+    return sendJson(res, 200, getCalendarRefreshStatus());
+  }
+
+  if (url.pathname === '/api/calendar/refresh' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 1024 * 1024);
+      const fromMonth = body.fromMonth || CALENDAR_START_MONTH;
+      const extraArtistsByGenre = body.extraArtistsByGenre || null;
+
+      // Start asynchronously if requested or if already running
+      if (body.async !== false) {
+        refreshGenreCalendar({ fromMonth, extraArtistsByGenre }).catch((err) => {
+          console.warn('[Calendar] Async refresh error:', err?.message || err);
+        });
+        return sendJson(res, 202, {
+          started: true,
+          status: getCalendarRefreshStatus(),
+        });
+      }
+
+      const result = await refreshGenreCalendar({ fromMonth, extraArtistsByGenre });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message || 'Calendar refresh failed' });
+    }
   }
 
   // 6. Profiles API
@@ -558,4 +805,7 @@ server.listen(PORT, HOST, () => {
   console.log(`   • HTTP Proxy:    ${DEFAULT_HTTP_PROXY}`);
   console.log(`   • SOCKS5 Proxy:  ${DEFAULT_SOCKS_PROXY}`);
   console.log(`${sep}\n`);
+
+  // Start calm weekly Genre Calendar scheduler (Trance, Techno, Deep House)
+  startCalendarScheduler();
 });

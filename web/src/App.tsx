@@ -16,11 +16,20 @@ import {
   Headphones,
   ArrowUpDown,
   DownloadCloud,
+  Disc3,
+  Link2,
+  Copy,
+  Calendar,
 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Network as CapNetwork } from '@capacitor/network';
-import { db, toggleFavoriteTrack, removeTrackFromPlaylist } from './db/banditaDb';
+import {
+  db,
+  toggleFavoriteTrack,
+  removeTrackFromPlaylist,
+  addTrackToLibrary,
+} from './db/banditaDb';
 import { loadProfileBySlug, ensurePlaylistsSynced, ensureSpotifyOrderSynced } from './importer/spotifyImporter';
 import {
   isTauriEnvironment,
@@ -28,12 +37,14 @@ import {
   hydrateServerConfigFromNative,
   checkAndEnsureConnection,
 } from './auth/authManager';
+import { hydrateAccountSession } from './auth/accountManager';
 import { Header } from './components/Header';
 import { SearchBar } from './components/SearchBar';
 import { TagsBar } from './components/TagsBar';
 import { TrackCellCard } from './components/TrackCellCard';
 import { CellVersionPickerModal } from './components/CellVersionPickerModal';
 import { ProfileModal } from './components/ProfileModal';
+import { AccountModal } from './components/AccountModal';
 import { BottomPlayerBar } from './components/BottomPlayerBar';
 import { PlaylistDrawer } from './components/PlaylistDrawer';
 import { TailscaleInfoModal } from './components/TailscaleInfoModal';
@@ -43,23 +54,34 @@ import { PlaylistsView } from './components/PlaylistsView';
 import { PlaylistDetailView } from './components/PlaylistDetailView';
 import { YouTubePlaylistView } from './components/YouTubePlaylistView';
 import { DownloadedTracksView } from './components/DownloadedTracksView';
+import { HomeShowcaseView } from './components/HomeShowcaseView';
+import { ArtistProfileView } from './components/ArtistProfileView';
+import { CalendarTreeView } from './components/CalendarTreeView';
+import {
+  TimeTreeFilterBar,
+  filterTracksByTimeTree,
+  type TimeTreeFilterState,
+} from './components/TimeTreeFilterBar';
 import { YouTubeIcon } from './components/YouTubeIcon';
 import { SpotifyIcon } from './components/SpotifyIcon';
 import { Toast, type ToastData } from './components/Toast';
 import { DesktopSettingsModal } from './components/DesktopSettingsModal';
 import { usePlayer } from './player/playerContext';
-import type { TrackCell, Playlist } from './types';
+import type { TrackCell, Playlist, ChartTrack, TrackMemoryEntry } from './types';
 
 const PAGE_SIZE = 50;
 
 type NavTab =
+  | 'home'
+  | 'calendar'
   | 'tracks'
   | 'downloaded'
   | 'spotify_order'
   | 'playlists'
   | 'playlist_detail'
   | 'favorites'
-  | 'youtube_playlist';
+  | 'youtube_playlist'
+  | 'artist';
 
 export interface ParsedRoute {
   slug: string | null;
@@ -67,11 +89,12 @@ export interface ParsedRoute {
   playlistId: string | null;
   trackId: string | null;
   tag: string | null;
+  artistName: string | null;
 }
 
 export function parseRouteFromUrl(): ParsedRoute {
   if (typeof window === 'undefined') {
-    return { slug: null, tab: null, playlistId: null, trackId: null, tag: null };
+    return { slug: null, tab: null, playlistId: null, trackId: null, tag: null, artistName: null };
   }
 
   const path = window.location.pathname;
@@ -95,6 +118,8 @@ export function parseRouteFromUrl(): ParsedRoute {
       tab = 'favorites';
     } else if (sub === 'spotify_order') {
       tab = 'spotify_order';
+    } else if (sub === 'calendar') {
+      tab = 'calendar';
     }
   } else {
     // Pattern 2: /p/:slug
@@ -127,6 +152,10 @@ export function parseRouteFromUrl(): ParsedRoute {
       tab = 'spotify_order';
     } else if (t === 'tracks') {
       tab = 'tracks';
+    } else if (t === 'calendar') {
+      tab = 'calendar';
+    } else if (t === 'home') {
+      tab = 'home';
     }
   }
 
@@ -134,16 +163,21 @@ export function parseRouteFromUrl(): ParsedRoute {
   const trackId = params.get('track');
   const rawTag = params.get('tag');
   const tag = rawTag ? (rawTag.startsWith('#') ? rawTag : `#${rawTag}`) : null;
+  const artistName = params.get('artist');
 
-  return { slug, tab, playlistId, trackId, tag };
+  return { slug, tab, playlistId, trackId, tag, artistName };
 }
 
 export function buildRouteUrl(
   slug: string | null,
   tab: NavTab,
-  options?: { playlistId?: string | null; youtubeSourcePlaylistId?: string | null }
+  options?: { playlistId?: string | null; youtubeSourcePlaylistId?: string | null; artistName?: string | null }
 ): string {
   const profileSlug = slug && slug !== 'profile_default' ? slug : 'beta';
+
+  if (tab === 'artist' && options?.artistName) {
+    return `/p/${profileSlug}?artist=${encodeURIComponent(options.artistName)}`;
+  }
 
   if (tab === 'youtube_playlist') {
     const base = `/p/${profileSlug}/youtube`;
@@ -173,13 +207,22 @@ export function buildRouteUrl(
     return `/p/${profileSlug}?tab=spotify_order`;
   }
 
-  // Default: tracks
+  if (tab === 'tracks') {
+    return `/p/${profileSlug}?tab=tracks`;
+  }
+
+  if (tab === 'calendar') {
+    return `/p/${profileSlug}?tab=calendar`;
+  }
+
+  // Default: home showcase
   return `/p/${profileSlug}`;
 }
 
 export function App() {
   const {
     currentTrack,
+    activeCandidate,
     isPlaying,
     cachingTrackIds,
     playTrack,
@@ -196,13 +239,23 @@ export function App() {
   const [selectedTag, setSelectedTag] = useState('#all');
   const [inspectingTrack, setInspectingTrack] = useState<TrackCell | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isTailscaleModalOpen, setIsTailscaleModalOpen] = useState(false);
   const [isDesktopSettingsOpen, setIsDesktopSettingsOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [timeTreeFilter, setTimeTreeFilter] = useState<TimeTreeFilterState>({
+    axis: 'added',
+    year: null,
+    month: null,
+    onlyLingered: false,
+    onlyWithNotes: false,
+  });
 
-  const [activeNavTab, setActiveNavTab] = useState<NavTab>('tracks');
+  const [activeNavTab, setActiveNavTab] = useState<NavTab>('home');
   const [spotifyOrderSortDesc, setSpotifyOrderSortDesc] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
+  const [prevTabBeforeArtist, setPrevTabBeforeArtist] = useState<NavTab>('home');
   const [youtubeSourcePlaylistId, setYoutubeSourcePlaylistId] = useState<string | null>(null);
   const [trackForPlaylistModal, setTrackForPlaylistModal] = useState<TrackCell | null>(null);
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -220,6 +273,13 @@ export function App() {
 
   const profileId = currentProfile?.id || 'profile_default';
 
+  // Public Mode: shared/imported non-master profiles (YouTube tracklist + permanent URL, no audio cache layer)
+  const isPublicMode = useMemo(() => {
+    if (!currentProfile) return false;
+    if (currentProfile.isMaster) return false;
+    return currentProfile.id.startsWith('spot_') || currentProfile.cacheAudio === false;
+  }, [currentProfile]);
+
   // Live query for all tracks belonging to current profile
   const rawTracks =
     useLiveQuery(
@@ -236,6 +296,27 @@ export function App() {
 
   // Live query for locally cached/downloaded tracks across device
   const cachedTracks = useLiveQuery(() => db.cachedTracks.toArray(), []) || [];
+
+  // Live query for calm personal track memory (heard, kept, notes, activeMonths)
+  const memoryEntries =
+    useLiveQuery(
+      () => db.trackMemory.where('profileId').equals(profileId).toArray(),
+      [profileId]
+    ) || [];
+
+  const memoryMap = useMemo(() => {
+    const map = new Map<string, TrackMemoryEntry>();
+    for (let i = 0; i < memoryEntries.length; i++) {
+      map.set(memoryEntries[i].trackKey, memoryEntries[i]);
+    }
+    return map;
+  }, [memoryEntries]);
+
+  // Hydrate local account & sync personal memory when in personal mode
+  useEffect(() => {
+    if (isPublicMode) return;
+    hydrateAccountSession(profileId).catch(() => {});
+  }, [profileId, isPublicMode]);
   const cachedTrackIdSet = useMemo(() => {
     const set = new Set<string>();
     for (let i = 0; i < cachedTracks.length; i++) {
@@ -286,6 +367,7 @@ export function App() {
       opts?: {
         playlistId?: string | null;
         youtubeSourcePlaylistId?: string | null;
+        artistName?: string | null;
         replace?: boolean;
       }
     ) => {
@@ -302,22 +384,29 @@ export function App() {
           : tab === 'youtube_playlist'
           ? youtubeSourcePlaylistId
           : null;
+      const targetArtist =
+        opts?.artistName !== undefined
+          ? opts.artistName
+          : tab === 'artist'
+          ? selectedArtistName
+          : null;
 
       const targetUrl = buildRouteUrl(currentSlug, tab, {
         playlistId: targetPlId,
         youtubeSourcePlaylistId: targetYtPlId,
+        artistName: targetArtist,
       });
 
       if (!isCapacitorEnvironment()) {
         if (opts?.replace) {
           window.history.replaceState(
-            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
+            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId, artistName: targetArtist },
             '',
             targetUrl
           );
         } else {
           window.history.pushState(
-            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId },
+            { tab, playlistId: targetPlId, youtubeSourcePlaylistId: targetYtPlId, artistName: targetArtist },
             '',
             targetUrl
           );
@@ -331,11 +420,30 @@ export function App() {
         setSelectedPlaylistId(targetPlId);
       }
 
+      if (tab !== 'artist') {
+        setSelectedArtistName(null);
+      } else if (targetArtist) {
+        setSelectedArtistName(targetArtist);
+      }
+
       if (tab === 'youtube_playlist' && targetYtPlId !== undefined) {
         setYoutubeSourcePlaylistId(targetYtPlId);
       }
     },
-    [profileId, selectedPlaylistId, youtubeSourcePlaylistId]
+    [profileId, selectedPlaylistId, youtubeSourcePlaylistId, selectedArtistName]
+  );
+
+  const handleSelectArtist = useCallback(
+    (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      if (activeNavTab !== 'artist') {
+        setPrevTabBeforeArtist(activeNavTab);
+      }
+      setIsQueueView(false);
+      navigateToTab('artist', { artistName: clean });
+    },
+    [activeNavTab, navigateToTab, setIsQueueView]
   );
 
   // Capacitor Native Shell Setup (StatusBar, Network watcher, Hardware Back button)
@@ -362,7 +470,7 @@ export function App() {
     if (!isCapacitorEnvironment()) return;
 
     StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-    StatusBar.setBackgroundColor({ color: '#0D0E15' }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: '#09090B' }).catch(() => {});
 
     let backHandle: { remove: () => Promise<void> } | null = null;
     let netHandle: { remove: () => Promise<void> } | null = null;
@@ -393,13 +501,18 @@ export function App() {
         setIsQueueView(false);
         return;
       }
+      if (st.activeNavTab === 'artist') {
+        setActiveNavTab('home');
+        setSelectedArtistName(null);
+        return;
+      }
       if (st.activeNavTab === 'playlist_detail') {
         setActiveNavTab('playlists');
         setSelectedPlaylistId(null);
         return;
       }
-      if (st.activeNavTab !== 'tracks') {
-        setActiveNavTab('tracks');
+      if (st.activeNavTab !== 'home') {
+        setActiveNavTab('home');
         return;
       }
       CapApp.minimizeApp().catch(() => {});
@@ -429,6 +542,15 @@ export function App() {
       const route = parseRouteFromUrl();
       const activeSlug = route.slug;
 
+      const isImportPath =
+        typeof window !== 'undefined' &&
+        (window.location.pathname === '/import' || window.location.pathname === '/public');
+
+      if (isImportPath) {
+        setView('landing');
+        return;
+      }
+
       if (activeSlug) {
         setIsLoadingProfile(true);
         try {
@@ -446,6 +568,14 @@ export function App() {
         }
       } else {
         const count = await db.tracks.count();
+        const isLocalOrPersonalHost =
+          typeof window !== 'undefined' &&
+          (window.location.hostname === 'localhost' ||
+            window.location.hostname === '127.0.0.1' ||
+            window.location.hostname.startsWith('192.168.') ||
+            window.location.hostname.startsWith('100.') ||
+            window.location.hostname.startsWith('10.'));
+
         if (count > 0) {
           setView('player');
           // Also sync playlists and spotifyOrder if needed
@@ -453,21 +583,25 @@ export function App() {
             ensurePlaylistsSynced(profileId).catch(() => {});
             ensureSpotifyOrderSynced(profileId).catch(() => {});
           }
-        } else if (isTauriEnvironment() || isCapacitorEnvironment() || route.tab === 'youtube_playlist') {
-          // Pre-installed SpotDrop Beta Library on Desktop & Capacitor Android (via Tailscale!)
+        } else if (
+          isTauriEnvironment() ||
+          isCapacitorEnvironment() ||
+          isLocalOrPersonalHost ||
+          route.tab === 'youtube_playlist'
+        ) {
+          // Personal Library first: auto-load personal master collection
           setIsLoadingProfile(true);
           try {
             const success = await loadProfileBySlug('beta');
             if (success) {
               setView('player');
             } else if (isCapacitorEnvironment()) {
-              // Stay inside player shell even if offline so user can open Tailscale settings or Downloaded tab
               setView('player');
             } else {
               setView('landing');
             }
           } catch (err) {
-            console.error('Failed to pre-load Bandita library:', err);
+            console.error('Failed to pre-load personal library:', err);
             setView(isCapacitorEnvironment() ? 'player' : 'landing');
           } finally {
             setIsLoadingProfile(false);
@@ -481,10 +615,10 @@ export function App() {
       if (route.tag) {
         setSelectedTag(route.tag);
       }
-      if (route.tag) {
-        setSelectedTag(route.tag);
-      }
-      if (route.tab === 'youtube_playlist') {
+      if (route.artistName) {
+        setSelectedArtistName(route.artistName);
+        setActiveNavTab('artist');
+      } else if (route.tab === 'youtube_playlist') {
         setActiveNavTab('youtube_playlist');
         if (route.playlistId) {
           setYoutubeSourcePlaylistId(route.playlistId);
@@ -518,19 +652,27 @@ export function App() {
       if (route.tag) {
         setSelectedTag(route.tag);
       }
-      if (route.tab === 'youtube_playlist') {
+      if (route.artistName) {
+        setSelectedArtistName(route.artistName);
+        setActiveNavTab('artist');
+        setSelectedPlaylistId(null);
+      } else if (route.tab === 'youtube_playlist') {
         setActiveNavTab('youtube_playlist');
         setYoutubeSourcePlaylistId(route.playlistId || null);
         setSelectedPlaylistId(null);
+        setSelectedArtistName(null);
       } else if (route.playlistId) {
         setSelectedPlaylistId(route.playlistId);
         setActiveNavTab('playlist_detail');
+        setSelectedArtistName(null);
       } else if (route.tab) {
         setActiveNavTab(route.tab);
         setSelectedPlaylistId(null);
+        setSelectedArtistName(null);
       } else {
-        setActiveNavTab('tracks');
+        setActiveNavTab('home');
         setSelectedPlaylistId(null);
+        setSelectedArtistName(null);
       }
     };
 
@@ -573,10 +715,70 @@ export function App() {
 
   const handleGoToLanding = () => {
     if (!isCapacitorEnvironment()) {
-      window.history.pushState({}, '', '/');
+      window.history.pushState({}, '', '/import');
     }
     setView('landing');
   };
+
+  const handleCopyPermanentLink = useCallback(async () => {
+    const currentSlug = profileId === 'profile_default' ? 'beta' : profileId;
+    const permUrl = `${window.location.origin}/p/${currentSlug}`;
+    try {
+      await navigator.clipboard.writeText(permUrl);
+      showToast(`Постоянная ссылка скопирована: /p/${currentSlug}`, 'success');
+    } catch {
+      showToast('Не удалось скопировать ссылку', 'error');
+    }
+  }, [profileId, showToast]);
+
+  const handleAddChartTrackToLibrary = useCallback(
+    async (chart: ChartTrack) => {
+      const res = await addTrackToLibrary(profileId, {
+        title: chart.title,
+        artist: chart.artist,
+        album: chart.album,
+        artworkUrl: chart.artworkUrl,
+        tags: chart.genre ? [`#${chart.genre.toLowerCase().replace(/[^a-zа-я0-9]+/gi, '')}`] : [],
+      });
+      if (res.alreadyExists) {
+        showToast(`«${chart.title}» уже есть в вашей библиотеке`, 'info');
+      } else {
+        showToast(`Добавлено в библиотеку: «${chart.title}»`, 'success');
+      }
+    },
+    [profileId, showToast]
+  );
+
+  const handlePlayChartTrack = useCallback(
+    (chart: ChartTrack, allCharts: ChartTrack[]) => {
+      if (
+        currentTrackRef.current &&
+        currentTrackRef.current.title.toLowerCase() === chart.title.toLowerCase() &&
+        currentTrackRef.current.artist.toLowerCase() === chart.artist.toLowerCase()
+      ) {
+        togglePlayPause();
+        return;
+      }
+      const chartQueue: TrackCell[] = allCharts.map((c) => ({
+        id: c.id,
+        profileId,
+        title: c.title,
+        artist: c.artist,
+        album: c.album || 'Свежие чарты',
+        tags: ['#charts'],
+        isFavorite: false,
+        pinnedThumbnail: c.artworkUrl,
+        playCount: 0,
+        addedAt: Date.now(),
+      }));
+      const targetIdx = allCharts.findIndex((c) => c.id === chart.id);
+      const targetTrack = chartQueue[targetIdx >= 0 ? targetIdx : 0];
+      if (targetTrack) {
+        playTrack(targetTrack, chartQueue, targetIdx >= 0 ? targetIdx : 0);
+      }
+    },
+    [profileId, playTrack, togglePlayPause]
+  );
 
   const handleDownloadTrackToCache = useCallback(
     async (track: TrackCell) => {
@@ -639,7 +841,18 @@ export function App() {
     });
   }, [rawTracks]);
 
-  // Filtered tracks based on search query, active tag, favorites tab, or spotify order tab
+  // Base tracks for the active list tab (before time-tree & text search, used for year/month counts)
+  const baseTracksForTimeTree = useMemo(() => {
+    if (activeNavTab === 'favorites') {
+      return rawTracks.filter((t) => t.isFavorite);
+    }
+    if (activeNavTab === 'tracks' && selectedTag && selectedTag !== '#all') {
+      return rawTracks.filter((t) => t.tags && t.tags.includes(selectedTag));
+    }
+    return rawTracks;
+  }, [rawTracks, activeNavTab, selectedTag]);
+
+  // Filtered tracks based on search query, active tag, time-tree, favorites tab, or spotify order tab
   const filteredTracks = useMemo(() => {
     let result = rawTracks;
 
@@ -662,8 +875,12 @@ export function App() {
           const orderB = b.spotifyOrder ?? 999999;
           return orderA - orderB;
         });
-    } else if (selectedTag && selectedTag !== '#all') {
-      result = result.filter((t) => t.tags && t.tags.includes(selectedTag));
+      result = filterTracksByTimeTree(result, memoryMap, timeTreeFilter);
+    } else if (activeNavTab === 'tracks') {
+      if (selectedTag && selectedTag !== '#all') {
+        result = result.filter((t) => t.tags && t.tags.includes(selectedTag));
+      }
+      result = filterTracksByTimeTree(result, memoryMap, timeTreeFilter);
     }
 
     const q = deferredSearchQuery.trim().toLowerCase();
@@ -675,12 +892,21 @@ export function App() {
     }
 
     return result;
-  }, [rawTracks, activeNavTab, selectedTag, deferredSearchQuery, searchIndex, spotifyOrderSortDesc]);
+  }, [
+    rawTracks,
+    activeNavTab,
+    selectedTag,
+    deferredSearchQuery,
+    searchIndex,
+    spotifyOrderSortDesc,
+    memoryMap,
+    timeTreeFilter,
+  ]);
 
   // Reset pagination when filter or search changes
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [selectedTag, deferredSearchQuery, activeNavTab, spotifyOrderSortDesc]);
+  }, [selectedTag, deferredSearchQuery, activeNavTab, spotifyOrderSortDesc, timeTreeFilter]);
 
   // Infinite scrolling observer
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -891,23 +1117,27 @@ export function App() {
     [profileId, showToast]
   );
 
-  // Loading Splash Screen (e.g. initial setup of pre-bundled Bandita library)
+  // Loading Splash Screen
   if (isLoadingProfile && view === 'landing') {
     return (
-      <div className="min-h-screen bg-[#0D0E15] text-[#F3F4F6] flex flex-col items-center justify-center p-6 text-center space-y-4 selection:bg-[#00E5FF]/20 selection:text-[#00E5FF]">
-        <div className="w-16 h-16 rounded-2xl bg-[#161822] border border-[#00E5FF]/40 flex items-center justify-center shadow-xl shadow-[#00E5FF]/10 text-[#00E5FF] animate-pulse">
-          <Headphones className="w-8 h-8" />
+      <div className="min-h-screen bg-[#09090B] text-[#F5F5F0] flex flex-col items-center justify-center p-6 text-center space-y-4 selection:bg-[#E8FF47]/20 selection:text-[#E8FF47]">
+        <div className="w-16 h-16 rounded-full vinyl-disc flex items-center justify-center shadow-xl text-[#E8FF47] animate-vinyl-spin">
+          <Headphones className="w-6 h-6" />
         </div>
         <div className="space-y-1">
-          <h2 className="text-xl font-bold text-white tracking-wide">Подготовка SpotDrop</h2>
-          <p className="text-xs text-[#B2B9C8]">Инициализация предустановленной библиотеки Bandita (1,600+ треков)...</p>
+          <h2 className="font-display text-xl font-extrabold text-[#F5F5F0] tracking-wide">
+            Подготовка SpotDrop
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Загрузка личной музыкальной библиотеки...
+          </p>
         </div>
-        <div className="w-6 h-6 border-2 border-[#00E5FF] border-t-transparent rounded-full animate-spin" />
+        <div className="w-6 h-6 border-2 border-[#E8FF47] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
-  // Landing / Onboarding View
+  // Landing / Public Import View
   if (view === 'landing') {
     return (
       <LandingScreen
@@ -919,104 +1149,215 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0D0E15] text-[#F3F4F6] flex flex-col selection:bg-[#00E5FF]/20 selection:text-[#00E5FF] pb-28">
+    <div className="min-h-screen bg-[#09090B] studio-grain text-[#F5F5F0] flex flex-col selection:bg-[#E8FF47]/20 selection:text-[#E8FF47] pb-28">
       {/* Top Header */}
       <Header
         currentProfile={currentProfile}
         trackCount={rawTracks.length}
+        isPublicMode={isPublicMode}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
+        onOpenAccountModal={() => setIsAccountModalOpen(true)}
         onOpenTailscaleModal={() => setIsTailscaleModalOpen(true)}
         onOpenDesktopSettingsModal={() => setIsDesktopSettingsOpen(true)}
         onOpenLanding={handleGoToLanding}
+        onCopyPermanentLink={handleCopyPermanentLink}
+        onGoHome={() => navigateToTab('home')}
       />
 
       {/* Main Container */}
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 w-full flex-1 flex flex-col pt-4 sm:pt-5 space-y-4">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 w-full flex-1 flex flex-col pt-4 sm:pt-6 space-y-5">
+        {/* Public Mode Permanent Link Strip */}
+        {isPublicMode && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#14141A] border border-[#E8FF47]/25">
+            <div className="flex items-center space-x-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#E8FF47]/15 flex items-center justify-center text-[#E8FF47] shrink-0">
+                <Link2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#F5F5F0] truncate">
+                  Публичный треклист · Постоянная ссылка{' '}
+                  <span className="font-mono-tabular text-[#E8FF47]">/p/{profileId}</span>
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  Воспроизведение через YouTube без локального аудио-кэша
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleCopyPermanentLink}
+              className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-full bg-[#E8FF47] hover:bg-[#dcfa2a] text-[#09090B] font-extrabold text-xs shrink-0 transition-all cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Скопировать ссылку</span>
+            </button>
+          </div>
+        )}
+
         {/* Navigation Switch Tabs */}
-        <div className="flex items-center space-x-2 border-b border-[#2B2F42]/60 pb-3 overflow-x-auto scrollbar-none no-scrollbar">
+        <div className="flex items-center space-x-2 border-b border-white/[0.07] pb-3.5 overflow-x-auto scrollbar-none no-scrollbar">
+          <button
+            onClick={() => navigateToTab('home')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeNavTab === 'home'
+                ? 'bg-[#E8FF47] text-[#09090B] shadow-lg shadow-[#E8FF47]/20'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-white border border-white/[0.08]'
+            }`}
+          >
+            <Disc3 className="w-4 h-4" />
+            <span>Главная</span>
+          </button>
+
+          <button
+            onClick={() => navigateToTab('calendar')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+              activeNavTab === 'calendar'
+                ? 'bg-[#00E5FF] text-[#09090B] shadow-lg shadow-[#00E5FF]/20'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-300 hover:text-[#00E5FF] border border-white/[0.08]'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Календарь</span>
+          </button>
+
           <button
             onClick={() => navigateToTab('tracks')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeNavTab === 'tracks'
-                ? 'bg-[#00E5FF] text-[#0D0E15] shadow-lg shadow-[#00E5FF]/20'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-white border border-[#2B2F42]'
+                ? 'bg-[#E8FF47] text-[#09090B] shadow-lg shadow-[#E8FF47]/20'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-white border border-white/[0.08]'
             }`}
           >
             <Music className="w-4 h-4" />
             <span>Все треки</span>
-            <span className="font-mono text-[11px] opacity-80">({rawTracks.length})</span>
-          </button>
-
-          <button
-            onClick={() => navigateToTab('downloaded')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeNavTab === 'downloaded'
-                ? 'bg-emerald-400 text-[#0D0E15] shadow-lg shadow-emerald-400/25'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-emerald-300 border border-[#2B2F42]'
-            }`}
-          >
-            <DownloadCloud className="w-4 h-4" />
-            <span>Загруженные</span>
-            <span className="font-mono text-[11px] opacity-80">({cachedTracks.length})</span>
-          </button>
-
-          <button
-            onClick={() => navigateToTab('spotify_order')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeNavTab === 'spotify_order'
-                ? 'bg-[#1ED760] text-[#0D0E15] shadow-lg shadow-[#1ED760]/20'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-[#1ED760] border border-[#2B2F42]'
-            }`}
-          >
-            <SpotifyIcon className="w-4 h-4" />
-            <span>Порядок Spotify</span>
-            <span className="font-mono text-[11px] opacity-80">({spotifyOrderCount})</span>
+            <span className="font-mono-tabular text-[11px] opacity-75">({rawTracks.length})</span>
           </button>
 
           <button
             onClick={() => navigateToTab('playlists')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeNavTab === 'playlists' || activeNavTab === 'playlist_detail'
-                ? 'bg-[#00E5FF] text-[#0D0E15] shadow-lg shadow-[#00E5FF]/20'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-white border border-[#2B2F42]'
+                ? 'bg-[#E8FF47] text-[#09090B] shadow-lg shadow-[#E8FF47]/20'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-white border border-white/[0.08]'
             }`}
           >
             <ListMusic className="w-4 h-4" />
-            <span>Плейлисты Spotify</span>
-            <span className="font-mono text-[11px] opacity-80">({playlists.length})</span>
+            <span>Плейлисты</span>
+            <span className="font-mono-tabular text-[11px] opacity-75">({playlists.length})</span>
           </button>
 
           <button
             onClick={() => navigateToTab('favorites')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeNavTab === 'favorites'
-                ? 'bg-[#FF2E93] text-white shadow-lg shadow-[#FF2E93]/20'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-white border border-[#2B2F42]'
+                ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/20'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-white border border-white/[0.08]'
             }`}
           >
             <Heart className="w-4 h-4 fill-current/30" />
             <span>Избранное</span>
-            <span className="font-mono text-[11px] opacity-80">({favoritesCount})</span>
+            <span className="font-mono-tabular text-[11px] opacity-75">({favoritesCount})</span>
           </button>
+
+          {!isPublicMode && (
+            <button
+              onClick={() => navigateToTab('downloaded')}
+              className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+                activeNavTab === 'downloaded'
+                  ? 'bg-emerald-400 text-[#09090B] shadow-lg shadow-emerald-400/20'
+                  : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-emerald-300 border border-white/[0.08]'
+              }`}
+            >
+              <DownloadCloud className="w-4 h-4" />
+              <span>Оффлайн</span>
+              <span className="font-mono-tabular text-[11px] opacity-75">({cachedTracks.length})</span>
+            </button>
+          )}
 
           <button
             onClick={() => navigateToTab('youtube_playlist')}
-            className={`flex items-center space-x-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeNavTab === 'youtube_playlist'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'bg-[#161822] hover:bg-[#212433] text-[#B2B9C8] hover:text-white border border-[#2B2F42]'
+                ? 'bg-red-600 text-white shadow-lg shadow-red-600/25'
+                : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-white border border-white/[0.08]'
             }`}
           >
             <YouTubeIcon className="w-4 h-4" />
-            <span>YouTube Плейлист</span>
-            <span className="font-mono text-[11px] opacity-80">
+            <span>YouTube</span>
+            <span className="font-mono-tabular text-[11px] opacity-75">
               ({youtubePinnedCount})
             </span>
           </button>
+
+          {spotifyOrderCount > 0 && (
+            <button
+              onClick={() => navigateToTab('spotify_order')}
+              className={`flex items-center space-x-2 px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+                activeNavTab === 'spotify_order'
+                  ? 'bg-[#1ED760] text-[#09090B] shadow-lg shadow-[#1ED760]/20'
+                  : 'bg-[#111115] hover:bg-[#191921] text-zinc-400 hover:text-[#1ED760] border border-white/[0.08]'
+              }`}
+            >
+              <SpotifyIcon className="w-4 h-4" />
+              <span>Порядок</span>
+              <span className="font-mono-tabular text-[11px] opacity-75">({spotifyOrderCount})</span>
+            </button>
+          )}
         </div>
 
         {/* View Content Branching */}
-        {activeNavTab === 'downloaded' ? (
+        {activeNavTab === 'artist' && selectedArtistName ? (
+          <ArtistProfileView
+            artistName={selectedArtistName}
+            libraryTracks={rawTracks}
+            cachedTrackIdSet={cachedTrackIdSet}
+            cachingTrackIds={cachingTrackIds}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isPublicMode={isPublicMode}
+            onBack={() => navigateToTab(prevTabBeforeArtist === 'artist' ? 'home' : prevTabBeforeArtist)}
+            onSelectArtist={handleSelectArtist}
+            onPlayLibraryTrack={handlePlayTrack}
+            onPlayExternalTrack={handlePlayChartTrack}
+            onShuffleTracks={shuffleAndPlay}
+            onAddExternalTrackToLibrary={handleAddChartTrackToLibrary}
+            onOpenPicker={handleOpenPicker}
+            onToggleFavorite={handleToggleFavorite}
+            onAddToPlaylist={handleOpenAddToPlaylistModal}
+            onDownloadToCache={isPublicMode ? undefined : handleDownloadTrackToCache}
+          />
+        ) : activeNavTab === 'calendar' ? (
+          <CalendarTreeView
+            profileId={profileId}
+            libraryTracks={rawTracks}
+            memoryEntries={memoryEntries}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            onPlayCalendarTrack={handlePlayChartTrack}
+            onSelectArtist={handleSelectArtist}
+            onOpenAccountModal={() => setIsAccountModalOpen(true)}
+            onToast={showToast}
+          />
+        ) : activeNavTab === 'home' ? (
+          <HomeShowcaseView
+            profileId={profileId}
+            profileName={currentProfile?.name || 'Личная музыкальная библиотека'}
+            tracks={rawTracks}
+            playlists={playlists}
+            cachedTracks={cachedTracks}
+            currentTrack={currentTrack}
+            activeThumbnail={activeCandidate?.thumbnailUrl}
+            isPlaying={isPlaying}
+            isPublicMode={isPublicMode}
+            onPlayTrack={handlePlayTrack}
+            onShuffleLibrary={shuffleAndPlay}
+            onSelectPlaylist={(plId) => navigateToTab('playlist_detail', { playlistId: plId })}
+            onPlayPlaylist={handlePlayPlaylist}
+            onAddChartTrackToLibrary={handleAddChartTrackToLibrary}
+            onPlayChartTrack={handlePlayChartTrack}
+            onSelectArtist={handleSelectArtist}
+            onNavigateTab={(tab) => navigateToTab(tab)}
+          />
+        ) : activeNavTab === 'downloaded' && !isPublicMode ? (
           <DownloadedTracksView
             cachedEntries={cachedTracks}
             allTracks={rawTracks}
@@ -1085,6 +1426,7 @@ export function App() {
             onOpenAsYouTubePlaylist={(pl) => {
               navigateToTab('youtube_playlist', { youtubeSourcePlaylistId: pl.id });
             }}
+            onSelectArtist={handleSelectArtist}
           />
         ) : (
           /* Tracks / Favorites View */
@@ -1098,6 +1440,16 @@ export function App() {
                 selectedTag={selectedTag}
                 onSelectTag={setSelectedTag}
                 availableTags={tags}
+              />
+            )}
+
+            {/* Year & Month Time-Tree Filter (Favorites & All Tracks) */}
+            {(activeNavTab === 'favorites' || activeNavTab === 'tracks') && (
+              <TimeTreeFilterBar
+                tracks={baseTracksForTimeTree}
+                memoryMap={memoryMap}
+                filter={timeTreeFilter}
+                onChange={setTimeTreeFilter}
               />
             )}
 
@@ -1158,11 +1510,11 @@ export function App() {
                 <button
                   onClick={() => shuffleAndPlay(filteredTracks)}
                   disabled={filteredTracks.length === 0}
-                  className="flex items-center space-x-1.5 px-4 py-2 rounded-full bg-[#00E5FF] hover:bg-[#00E5FF]/90 disabled:opacity-50 text-[#0D0E15] font-bold text-xs shadow-md shadow-[#00E5FF]/15 transition-all active:scale-95 cursor-pointer"
+                  className="flex items-center space-x-1.5 px-4 py-2 rounded-full bg-[#E8FF47] hover:bg-[#dcfa2a] disabled:opacity-50 text-[#09090B] font-extrabold text-xs shadow-md shadow-[#E8FF47]/15 transition-all active:scale-95 cursor-pointer"
                   title="Перемешать и воспроизвести"
                 >
                   <Shuffle className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>Shuffle</span>
+                  <span>Микс</span>
                 </button>
               </div>
             </div>
@@ -1222,11 +1574,13 @@ export function App() {
                         isPlaying={isCurrent && isPlaying}
                         isCached={cachedTrackIdSet.has(track.id)}
                         isCaching={cachingTrackIds.has(track.id)}
+                        hideCacheAction={isPublicMode}
                         onPlay={handlePlayTrack}
                         onOpenPicker={handleOpenPicker}
                         onToggleFavorite={handleToggleFavorite}
                         onAddToPlaylist={(t) => setTrackForPlaylistModal(t)}
-                        onDownloadToCache={handleDownloadTrackToCache}
+                        onDownloadToCache={isPublicMode ? undefined : handleDownloadTrackToCache}
+                        onSelectArtist={handleSelectArtist}
                       />
                     );
                   })}
@@ -1270,6 +1624,15 @@ export function App() {
         onProfilesChanged={() => {}}
       />
 
+      {/* Local Account & Sync Modal */}
+      <AccountModal
+        isOpen={isAccountModalOpen}
+        onClose={() => setIsAccountModalOpen(false)}
+        profileId={profileId}
+        memoryCount={memoryEntries.length}
+        onToast={showToast}
+      />
+
       {/* Tailscale / Network Info Modal */}
       <TailscaleInfoModal
         isOpen={isTailscaleModalOpen}
@@ -1297,6 +1660,8 @@ export function App() {
       <BottomPlayerBar
         onAddToPlaylist={(t) => setTrackForPlaylistModal(t)}
         onToggleFavorite={handleToggleFavorite}
+        onSelectArtist={handleSelectArtist}
+        isPublicMode={isPublicMode}
       />
 
       {/* Toast Notifier */}
